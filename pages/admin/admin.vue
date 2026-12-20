@@ -1103,7 +1103,7 @@ export default {
 
 <style scoped>
 /* v6：管理端页头统一为浅蓝渐变 + 深蓝字，标签胶囊 / 按钮改为白色或中蓝 */
-.admin-head { border-radius: 28rpx; padding: 30rpx 28rpx 22rpx; margin-bottom: 24rpx; color: #123258; background: linear-gradient(150deg, var(--hero-from) 0%, var(--hero-via) 52%, var(--hero-to) 100%); border: 2rpx solid var(--blue-line); box-shadow: 0 10rpx 28rpx rgba(56, 120, 205, 0.18); }
+.admin-head { border-radius: var(--radius-lg); padding: 28rpx 28rpx 24rpx; margin-bottom: 24rpx; color: #123258; background: linear-gradient(150deg, var(--hero-from) 0%, var(--hero-via) 52%, var(--hero-to) 100%); border: 2rpx solid var(--blue-line); box-shadow: 0 10rpx 28rpx rgba(56, 120, 205, 0.18); }
 .admin-title { font-size: 36rpx; font-weight: 700; }
 .admin-sub { font-size: 24rpx; color: rgba(18, 50, 88, 0.82); margin-top: 6rpx; }
 .role-pill { font-size: 22rpx; padding: 6rpx 20rpx; border-radius: 999rpx; flex-shrink: 0; margin-left: 16rpx; color: #184E96; background: rgba(255, 255, 255, 0.66); border: 2rpx solid rgba(42, 114, 206, 0.24); }
@@ -1112,7 +1112,7 @@ export default {
 .head-no { font-size: 23rpx; color: rgba(18, 50, 88, 0.82); }
 .head-no-num { font-size: 28rpx; font-weight: 700; letter-spacing: 3rpx; color: #123258; margin-left: 6rpx; font-variant-numeric: tabular-nums; }
 .head-btn { font-size: 22rpx; padding: 8rpx 20rpx; border-radius: 999rpx; color: #184E96; background: rgba(255, 255, 255, 0.66); border: 2rpx solid rgba(42, 114, 206, 0.22); margin-left: 12rpx; }
-.tabs { width: 100%; margin-top: 24rpx; white-space: nowrap; }
+.tabs { width: 100%; margin-top: 20rpx; white-space: nowrap; }
 .tab { position: relative; display: inline-block; padding: 12rpx 22rpx; font-size: 26rpx; border-radius: 999rpx; margin-right: 12rpx; color: #184E96; background: rgba(255, 255, 255, 0.50); }
 .tab.active { background: #2A72CE; color: #FFFFFF; font-weight: 600; box-shadow: 0 4rpx 12rpx rgba(42, 114, 206, 0.28); }
 .tab-dot { display: inline-block; min-width: 32rpx; height: 32rpx; line-height: 32rpx; text-align: center; border-radius: 999rpx; background: #E2B45F; color: #123258; font-size: 20rpx; font-weight: 700; margin-left: 8rpx; padding: 0 6rpx; }

@@ -186,7 +186,7 @@ export default {
 
 <style scoped>
 .head {
-  border-radius: 28rpx; padding: 30rpx; margin-bottom: 24rpx;
+  border-radius: var(--radius-lg); padding: 32rpx; margin-bottom: 24rpx;
   /* v6：页头统一为浅蓝渐变 + 深蓝字 */
   background: linear-gradient(150deg, var(--hero-from) 0%, var(--hero-via) 52%, var(--hero-to) 100%); color: #123258;
   border: 2rpx solid var(--blue-line);
@@ -196,7 +196,7 @@ export default {
 .head-meta { display: flex; flex-wrap: wrap; margin-top: 18rpx; }
 .head-chip { font-size: 23rpx; padding: 6rpx 18rpx; border-radius: 999rpx; margin: 0 12rpx 8rpx 0; color: #184E96; background: rgba(255, 255, 255, 0.62); border: 2rpx solid rgba(42, 114, 206, 0.18); }
 
-.day-tabs { white-space: nowrap; margin-bottom: 20rpx; }
+.day-tabs { white-space: nowrap; margin-bottom: 24rpx; }
 .day-tab { display: inline-block; padding: 14rpx 30rpx; margin-right: 16rpx; border-radius: 999rpx; font-size: 26rpx; color: var(--ink-2); background: #FFFFFF; border: 2rpx solid var(--line); }
 .day-tab.active { background: var(--blue); color: #FFFFFF; border-color: var(--blue); font-weight: 600; }
 
@@ -208,7 +208,7 @@ export default {
 .tl-rail { width: 56rpx; flex-shrink: 0; display: flex; flex-direction: column; align-items: center; padding-top: 30rpx; }
 .tl-dot { width: 20rpx; height: 20rpx; border-radius: 50%; background: var(--blue); border: 6rpx solid #D6E9FF; flex-shrink: 0; }
 .tl-line { width: 4rpx; flex: 1; background: #D6E9FF; margin-top: 6rpx; min-height: 40rpx; }
-.tl-card { flex: 1; min-width: 0; background: #FFFFFF; border-radius: var(--radius); padding: 24rpx 26rpx; margin-bottom: 24rpx; box-shadow: 0 6rpx 24rpx rgba(42, 114, 206, 0.07); border: 2rpx solid transparent; }
+.tl-card { flex: 1; min-width: 0; background: #FFFFFF; border-radius: var(--radius); padding: 24rpx; margin-bottom: 24rpx; box-shadow: 0 6rpx 24rpx rgba(42, 114, 206, 0.07); border: 2rpx solid transparent; }
 .tl-item.live .tl-card { border-color: var(--gold); background: linear-gradient(180deg, #FFFDF8, #FFFFFF); }
 .tl-item.live .tl-dot { background: var(--gold); border-color: #F6E7C8; }
 .tl-item.done .tl-dot { background: #B8C3D4; border-color: #E6EBF2; }

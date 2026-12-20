@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>智会 · 会务通 v7 设计规范预览</title>
+<style>
+  :root {
+    --blue: #2A72CE; --blue-deep: #2368C4; --blue-ink: #16457F; --blue-soft: #E3F0FF;
+    --blue-mid: #D6E9FF; --blue-line: #96BFEF; --gold: #C8963E; --gold-soft: #FBF3E2;
+    --green: #1F8A5B; --green-soft: #E3F4EC; --red: #C0392B; --red-soft: #FBE9E7;
+    --ink: #1D2735; --ink-2: #4A586C; --ink-3: #8592A6; --line: #E6EBF2; --bg: #F1F6FD;
+    --radius-sm: 8px; --radius: 11px; --radius-lg: 16px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; line-height: 1.55; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 32px 24px 64px; }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  .lead { color: var(--ink-2); font-size: 14px; margin: 0 0 24px; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .card { background: #fff; border-radius: var(--radius); padding: 16px; box-shadow: 0 3px 12px rgba(42,114,206,.07); }
+  .card h2 { font-size: 16px; font-weight: 700; margin: 0 0 12px; display: flex; align-items: center; gap: 8px; }
+  .card h2::before { content: ''; width: 4px; height: 15px; border-radius: 2px; background: var(--blue); }
+  .swatches { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .sw { border-radius: var(--radius-sm); border: 1px solid var(--line); overflow: hidden; font-size: 11px; }
+  .sw i { display: block; height: 36px; }
+  .sw span { display: block; padding: 4px 6px; color: var(--ink-2); }
+  .type-row { display: flex; align-items: baseline; gap: 12px; padding: 4px 0; border-bottom: 1px dashed var(--line); }
+  .type-row:last-child { border-bottom: 0; }
+  .type-row small { color: var(--ink-3); font-size: 11px; white-space: nowrap; min-width: 132px; }
+  .demo-hero { border-radius: var(--radius-lg); padding: 14px; color: #123258; background: linear-gradient(150deg, #AECFF8, #C5E0FC 52%, #E1F0FF); border: 1px solid var(--blue-line); }
+  .demo-hero b { display: block; font-size: 18px; color: #0C2342; }
+  .demo-hero span { font-size: 12px; color: rgba(18,50,88,.8); }
+  .btns { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; height: 46px; padding: 0 22px; border-radius: var(--radius); font-size: 15px; font-weight: 600; }
+  .btn.sm { height: 34px; padding: 0 13px; font-size: 13px; border-radius: var(--radius-sm); }
+  .primary { background: var(--blue); color: #fff; }
+  .gold { background: var(--gold); color: #fff; }
+  .ghost { background: #fff; color: var(--blue-ink); border: 1px solid var(--blue); }
+  .plain { background: var(--blue-soft); color: var(--blue-ink); }
+  .danger { background: var(--red-soft); color: var(--red); }
+  .disabled { background: #C7D0DD; color: #fff; }
+  .field-label { font-size: 13px; color: var(--ink-2); margin: 8px 0 4px; }
+  .input { height: 46px; display: flex; align-items: center; padding: 0 12px; border-radius: var(--radius-sm); background: #F5F7FB; border: 1px solid #E3E9F2; font-size: 14px; }
+  .input.ph { color: #A9B4C3; }
+  .tags { display: flex; flex-wrap: wrap; gap: 8px; }
+  .tag { display: inline-flex; padding: 2px 9px; border-radius: 999px; font-size: 11px; background: var(--blue-soft); color: var(--blue-ink); }
+  .tag.green { background: var(--green-soft); color: var(--green); }
+  .tag.gold { background: var(--gold-soft); color: #A4762A; }
+  .tag.red { background: var(--red-soft); color: var(--red); }
+  .tag.gray { background: #EEF1F5; color: var(--ink-3); }
+  .note { margin-top: 16px; font-size: 12px; color: var(--ink-3); line-height: 1.8; }
+  .radius-row { display: flex; gap: 12px; align-items: flex-end; }
+  .radius-row div { background: var(--blue-soft); border: 1px solid var(--blue-line); display: flex; align-items: center; justify-content: center; font-size: 11px; color: var(--blue-ink); }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  td, th { text-align: left; padding: 5px 4px; border-bottom: 1px solid var(--line); }
+  th { color: var(--ink-3); font-weight: 500; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>智会 · 会务通 v7 设计规范预览</h1>
+  <p class="lead">对照 App.vue 的变量：单位 rpx → 预览页按 2rpx = 1px 换算；只用于核对，不进入小程序包。</p>
+  <div class="grid">
+    <div class="card">
+      <h2>颜色</h2>
+      <div class="swatches">
+        <div class="sw"><i style="background:#2A72CE"></i><span>--blue 主按钮/选中<br>#2A72CE</span></div>
+        <div class="sw"><i style="background:#2368C4"></i><span>--blue-deep 按下<br>#2368C4</span></div>
+        <div class="sw"><i style="background:#16457F"></i><span>--blue-ink 次强调<br>#16457F</span></div>
+        <div class="sw"><i style="background:#E3F0FF"></i><span>--blue-soft 淡底<br>#E3F0FF</span></div>
+        <div class="sw"><i style="background:linear-gradient(150deg,#AECFF8,#C5E0FC 52%,#E1F0FF)"></i><span>主视觉三段渐变<br>#AECFF8→#E1F0FF</span></div>
+        <div class="sw"><i style="background:#1D2735"></i><span>--ink 标题/正文<br>#1D2735</span></div>
+        <div class="sw"><i style="background:#4A586C"></i><span>--ink-2 次要文字<br>#4A586C</span></div>
+        <div class="sw"><i style="background:#8592A6"></i><span>--ink-3 辅助说明<br>#8592A6</span></div>
+        <div class="sw"><i style="background:#1F8A5B"></i><span>--green 成功<br>#1F8A5B</span></div>
+        <div class="sw"><i style="background:#C8963E"></i><span>--gold 金色动作<br>#C8963E</span></div>
+        <div class="sw"><i style="background:#C0392B"></i><span>--red 危险<br>#C0392B</span></div>
+        <div class="sw"><i style="background:#F1F6FD"></i><span>--bg 页面底<br>#F1F6FD</span></div>
+      </div>
+      <p class="note">强调蓝只用于主按钮、当前选中、时间轴圆点、进度与扫码框；标题用近黑 --ink，状态同时用底色 + 文字表达。</p>
+    </div>
+    <div class="card">
+      <h2>字阶</h2>
+      <div class="type-row"><small>主视觉标题 36rpx/700</small><b style="font-size:18px;color:#0C2342">创建、加入、管理你的会议</b></div>
+      <div class="type-row"><small>卡片标题 32rpx/700</small><b style="font-size:16px">会议简介</b></div>
+      <div class="type-row"><small>正文 28rpx</small><span style="font-size:14px">本次研讨会围绕人工智能在医学影像、临床辅助决策等方向展开交流。</span></div>
+      <div class="type-row"><small>次要文字 26rpx</small><span style="font-size:13px;color:var(--ink-2)">主办：计算机科学与技术学院</span></div>
+      <div class="type-row"><small>辅助说明 24rpx</small><span style="font-size:12px;color:var(--ink-3)">会议号 914485 · 签到进行中</span></div>
+      <div class="type-row"><small>标签 22rpx</small><span class="tag">主办者</span></div>
+    </div>
+    <div class="card">
+      <h2>按钮与控件</h2>
+      <div class="btns">
+        <span class="btn primary">主按钮 92rpx</span>
+        <span class="btn ghost">次按钮</span>
+        <span class="btn plain">淡底按钮</span>
+        <span class="btn gold">金色动作</span>
+        <span class="btn danger">危险操作</span>
+        <span class="btn disabled">禁用态</span>
+      </div>
+      <div class="btns">
+        <span class="btn primary sm">小按钮 68rpx</span>
+        <span class="btn plain sm">小按钮 68rpx</span>
+        <span class="btn danger sm">删除</span>
+      </div>
+      <div class="field-label">输入框 92rpx · 圆角 16rpx · 字号 28rpx</div>
+      <div class="input">张明远 教授</div>
+      <div class="field-label">占位符</div>
+      <div class="input ph">输入 6 位数字口令</div>
+    </div>
+    <div class="card">
+      <h2>圆角与间距</h2>
+      <div class="radius-row">
+        <div style="width:64px;height:48px;border-radius:8px">sm 16rpx</div>
+        <div style="width:96px;height:64px;border-radius:11px">--radius 22rpx</div>
+        <div style="width:120px;height:80px;border-radius:16px">lg 32rpx</div>
+      </div>
+      <p class="note">间距刻度：8 / 16 / 24 / 32 rpx（--space-1…4）。卡片内边距 32rpx、卡片间距 24rpx、页面左右 24rpx、底部 60rpx；弹层顶角 32rpx。</p>
+      <h2 style="margin-top:14px">主视觉示例</h2>
+      <div class="demo-hero"><b>智会 · 会务通</b><span>浅蓝渐变 + 深蓝文字，与 v6 主题一致</span></div>
+      <div class="tags" style="margin-top:12px">
+        <span class="tag">已报名 · 待签到</span><span class="tag green">已签到</span><span class="tag gold">待审核</span><span class="tag red">已拒绝</span><span class="tag gray">已归档</span>
+      </div>
+    </div>
+    <div class="card" style="grid-column:1 / -1">
+      <h2>v7 改了哪里（相对 v6）</h2>
+      <table>
+        <tr><th>项目</th><th>v6</th><th>v7</th></tr>
+        <tr><td>卡片标题</td><td>30rpx / 600</td><td>32rpx / 700，与 28rpx 正文拉开</td></tr>
+        <tr><td>输入框 / 选择器</td><td>30rpx 字、内边距 26rpx</td><td>28rpx 字、内边距 24rpx、圆角走 --radius-sm</td></tr>
+        <tr><td>圆角</td><td>页头 26/28/30rpx 不一，按钮 18rpx</td><td>三档：16 / 22 / 32rpx，页头/主视觉/参会证/弹层统一 32rpx</td></tr>
+        <tr><td>卡片内边距</td><td>30rpx</td><td>32rpx；卡片间距 22rpx 统一为 24rpx</td></tr>
+        <tr><td>我的会议主视觉</td><td>标题 40rpx，上下留白 34/30rpx</td><td>标题 36rpx，留白 28/20rpx，列表整体上移</td></tr>
+        <tr><td>会议首页主视觉</td><td>标题 40rpx，统计区上留白 30rpx</td><td>标题 36rpx，留白 24rpx，快捷入口更靠前</td></tr>
+        <tr><td>报名成功页主按钮</td><td>金色 btn-gold</td><td>中亮蓝 btn-primary，与其他页主操作一致</td></tr>
+        <tr><td>口令签到</td><td>提交中无反馈；占位文案过长被截断</td><td>提交中显示「提交中…」并置灰；占位改「输入 6 位数字口令」</td></tr>
+      </table>
+    </div>
+  </div>
+</div>
+</body>
+</html>

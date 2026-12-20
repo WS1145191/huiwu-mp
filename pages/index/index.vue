@@ -352,36 +352,36 @@ export default {
 
 <style scoped>
 .hero {
-  position: relative; overflow: hidden; border-radius: 32rpx; padding: 34rpx 34rpx 38rpx; margin-bottom: 24rpx;
+  position: relative; overflow: hidden; border-radius: var(--radius-lg); padding: 28rpx; margin-bottom: 24rpx;
   /* v6：定稿「浅蓝加深」——天蓝渐变 + 深蓝文字，不再用深蓝底白字和金色点缀 */
   background: linear-gradient(150deg, var(--hero-from) 0%, var(--hero-via) 52%, var(--hero-to) 100%); color: #123258;
   border: 2rpx solid var(--blue-line);
   box-shadow: 0 10rpx 28rpx rgba(56, 120, 205, 0.20);
 }
 .hero-deco { position: absolute; border-radius: 50%; border: 2rpx solid rgba(255, 255, 255, 0.55); }
-.hero-deco.d1 { width: 380rpx; height: 380rpx; right: -130rpx; top: -120rpx; background: rgba(255, 255, 255, 0.34); }
-.hero-deco.d2 { width: 240rpx; height: 240rpx; right: 60rpx; bottom: -150rpx; background: rgba(90, 150, 230, 0.18); border-color: rgba(255, 255, 255, 0.5); }
-.hero-top { position: relative; z-index: 2; margin-bottom: 30rpx; }
+.hero-deco.d1 { width: 380rpx; height: 380rpx; right: -130rpx; top: -120rpx; background: rgba(255, 255, 255, 0.24); }
+.hero-deco.d2 { width: 240rpx; height: 240rpx; right: 60rpx; bottom: -150rpx; background: rgba(90, 150, 230, 0.12); border-color: rgba(255, 255, 255, 0.5); }
+.hero-top { position: relative; z-index: 2; margin-bottom: 20rpx; }
 .brand { align-items: center; }
 .brand-name { font-size: 29rpx; font-weight: 600; letter-spacing: 3rpx; color: #123258; }
 .admin-entry { padding: 8rpx 24rpx; border-radius: 999rpx; font-size: 24rpx; color: var(--blue-ink); background: rgba(255, 255, 255, 0.66); border: 2rpx solid rgba(42, 114, 206, 0.30); }
-.hero-eyebrow { position: relative; z-index: 2; font-size: 22rpx; color: #184E96; letter-spacing: 4rpx; margin-bottom: 12rpx; font-weight: 500; }
-.hero-title { position: relative; z-index: 2; font-size: 40rpx; font-weight: 700; line-height: 1.4; color: #0C2342; }
-.hero-sub { position: relative; z-index: 2; font-size: 25rpx; color: rgba(18, 50, 88, 0.80); margin-top: 14rpx; }
+.hero-eyebrow { position: relative; z-index: 2; font-size: 22rpx; color: #184E96; letter-spacing: 3rpx; margin-bottom: 8rpx; font-weight: 500; }
+.hero-title { position: relative; z-index: 2; font-size: 36rpx; font-weight: 700; line-height: 1.4; color: #0C2342; }
+.hero-sub { position: relative; z-index: 2; font-size: 24rpx; color: rgba(18, 50, 88, 0.80); margin-top: 8rpx; }
 
 .ops { display: flex; justify-content: space-between; margin-bottom: 24rpx; }
 .op-card { width: 48.5%; display: flex; align-items: center; padding: 28rpx 24rpx 28rpx 28rpx; border-radius: var(--radius); box-shadow: 0 6rpx 24rpx rgba(42, 114, 206, 0.07); }
 .op-create { background: linear-gradient(135deg, #FFFDF8, #FBF3E2); border: 2rpx solid #F0DFC0; }
 .op-join { background: #FFFFFF; border: 2rpx solid #E3E9F2; }
-.op-title { font-size: 31rpx; font-weight: 700; color: var(--ink); letter-spacing: 1rpx; }
-.op-desc { font-size: 21rpx; color: var(--ink-3); margin-top: 4rpx; }
+.op-title { font-size: 30rpx; font-weight: 700; color: var(--ink); letter-spacing: 1rpx; }
+.op-desc { font-size: 22rpx; color: var(--ink-3); margin-top: 4rpx; }
 .op-arrow { font-size: 36rpx; font-weight: 400; color: var(--gold); margin-left: 10rpx; flex-shrink: 0; }
 .op-join .op-arrow { color: var(--blue); opacity: 0.8; }
 
 .group { margin-bottom: 10rpx; }
-.group-title { display: flex; align-items: center; font-size: 27rpx; font-weight: 600; color: var(--ink-2); margin: 18rpx 4rpx 14rpx; }
+.group-title { display: flex; align-items: center; font-size: 27rpx; font-weight: 600; color: var(--ink-2); margin: 16rpx 4rpx 12rpx; }
 .group-title .bar { width: 8rpx; height: 26rpx; border-radius: 4rpx; background: var(--blue); margin-right: 12rpx; }
-.conf-card { background: #FFFFFF; border-radius: var(--radius); padding: 26rpx 28rpx; margin-bottom: 20rpx; box-shadow: 0 6rpx 24rpx rgba(42, 114, 206, 0.07); }
+.conf-card { background: #FFFFFF; border-radius: var(--radius); padding: 28rpx; margin-bottom: 20rpx; box-shadow: 0 6rpx 24rpx rgba(42, 114, 206, 0.07); }
 .conf-name { font-size: 31rpx; font-weight: 600; color: var(--ink); line-height: 1.4; flex: 1; margin-right: 16rpx; }
 .conf-meta { font-size: 24rpx; color: var(--ink-3); margin-top: 8rpx; }
 .conf-no { font-size: 24rpx; color: var(--ink-3); }

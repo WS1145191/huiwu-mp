@@ -64,8 +64,8 @@
       <view v-if="sessionState === 'active'" class="card">
         <view class="card-title"><view class="left"><view class="bar"></view>口令签到</view><view class="muted">扫码失败时使用</view></view>
         <view class="row">
-          <input class="field-input flex1 code-input" type="number" v-model="manualCode" placeholder="输入现场大屏上的 6 位数字口令" placeholder-class="placeholder" maxlength="6" />
-          <view class="btn btn-gold btn-sm" style="margin-left: 16rpx; height: 92rpx" hover-class="btn-hover" @tap="manualSubmit">提交</view>
+          <input class="field-input flex1 code-input" type="number" v-model="manualCode" placeholder="输入 6 位数字口令" placeholder-class="placeholder" maxlength="6" />
+          <view class="btn btn-gold btn-sm" :class="{ 'btn-disabled': busy }" style="margin-left: 16rpx; height: 92rpx" hover-class="btn-hover" @tap="manualSubmit">{{ busy ? '提交中…' : '提交' }}</view>
         </view>
         <view class="muted mt16">口令由主办方在大屏公布，同样每 {{ refreshSeconds }} 秒更新。</view>
       </view>
@@ -262,7 +262,7 @@ export default {
 
 <style scoped>
 /* v6：等待签到（默认）用浅蓝渐变 + 深蓝字；已签到绿、未开始灰是状态色，保留 */
-.hero { border-radius: 30rpx; padding: 46rpx 34rpx 40rpx; margin-bottom: 24rpx; text-align: center; color: #123258; background: linear-gradient(150deg, var(--hero-from) 0%, var(--hero-via) 52%, var(--hero-to) 100%); border: 2rpx solid var(--blue-line); box-shadow: 0 14rpx 34rpx rgba(56, 120, 205, 0.18); }
+.hero { border-radius: var(--radius-lg); padding: 40rpx 32rpx 36rpx; margin-bottom: 24rpx; text-align: center; color: #123258; background: linear-gradient(150deg, var(--hero-from) 0%, var(--hero-via) 52%, var(--hero-to) 100%); border: 2rpx solid var(--blue-line); box-shadow: 0 14rpx 34rpx rgba(56, 120, 205, 0.18); }
 .hero.green { background: linear-gradient(150deg, #147A50, #22A06B); box-shadow: 0 14rpx 36rpx rgba(20, 122, 80, 0.24); }
 .hero.gray { background: linear-gradient(150deg, #4A5A72, #6E819D); box-shadow: 0 14rpx 36rpx rgba(74, 90, 114, 0.22); }
 .hero.green, .hero.gray { color: #FFFFFF; }

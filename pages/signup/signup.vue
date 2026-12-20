@@ -8,7 +8,7 @@
       <view class="success-title">{{ pending ? '报名已提交，等待审核' : '报名成功' }}</view>
       <view class="success-desc" v-if="pending">主办者或管理员审核通过后，即可查看参会证并签到。</view>
       <view class="success-desc" v-else>参会编号 <text class="no">{{ no }}</text>，请保存并出示参会证</view>
-      <view v-if="!pending" class="btn btn-gold mt24" hover-class="btn-hover" @tap="goPass">查看我的参会证</view>
+      <view v-if="!pending" class="btn btn-primary mt24" hover-class="btn-hover" @tap="goPass">查看我的参会证</view>
       <view class="btn btn-plain mt16" hover-class="btn-hover" @tap="goHome">返回会议首页</view>
     </view>
 
@@ -146,10 +146,10 @@ export default {
 
 <style scoped>
 /* v6：报名页头同步为浅蓝渐变 + 深蓝字 */
-.banner { border-radius: 26rpx; padding: 30rpx; margin-bottom: 24rpx; color: #123258; background: linear-gradient(150deg, var(--hero-from) 0%, var(--hero-via) 52%, var(--hero-to) 100%); border: 2rpx solid var(--blue-line); box-shadow: 0 10rpx 28rpx rgba(56, 120, 205, 0.18); }
+.banner { border-radius: var(--radius-lg); padding: 32rpx; margin-bottom: 24rpx; color: #123258; background: linear-gradient(150deg, var(--hero-from) 0%, var(--hero-via) 52%, var(--hero-to) 100%); border: 2rpx solid var(--blue-line); box-shadow: 0 10rpx 28rpx rgba(56, 120, 205, 0.18); }
 .banner-title { font-size: 32rpx; font-weight: 700; line-height: 1.45; }
 .banner-desc { font-size: 24rpx; color: rgba(18, 50, 88, 0.82); margin-top: 10rpx; }
-.tips { background: #F5F7FB; border-radius: 16rpx; padding: 22rpx 24rpx; margin-top: 8rpx; }
+.tips { background: #F5F7FB; border-radius: var(--radius-sm); padding: 24rpx; margin-top: 8rpx; }
 .tips-title { font-size: 25rpx; font-weight: 600; color: var(--ink-2); margin-bottom: 8rpx; }
 .tips-line { font-size: 23rpx; color: var(--ink-3); line-height: 1.8; }
 .success { text-align: center; padding: 70rpx 40rpx 50rpx; }

@@ -42,7 +42,14 @@ page {
   --ink-3: #8592A6;
   --line: #E6EBF2;
   --bg: #F1F6FD;
-  --radius: 22rpx;
+  /* v7 全局刻度：圆角三档、间距四档（4rpx 基数），同类组件只用同一档 */
+  --radius-sm: 16rpx;       /* 输入框、小按钮、小控件 */
+  --radius: 22rpx;          /* 卡片、主按钮 */
+  --radius-lg: 32rpx;       /* 主视觉、参会证、弹层 */
+  --space-1: 8rpx;
+  --space-2: 16rpx;
+  --space-3: 24rpx;
+  --space-4: 32rpx;
 
   background-color: var(--bg);
   color: var(--ink);
@@ -64,16 +71,16 @@ view, text, button, input, textarea, picker, scroll-view, canvas {
 .card {
   background: #FFFFFF;
   border-radius: var(--radius);
-  padding: 30rpx;
+  padding: 32rpx;
   margin-bottom: 24rpx;
   box-shadow: 0 6rpx 24rpx rgba(42, 114, 206, 0.07);
 }
 
 .card-title {
-  font-size: 30rpx;
-  font-weight: 600;
+  font-size: 32rpx;
+  font-weight: 700;
   color: var(--ink);
-  margin-bottom: 20rpx;
+  margin-bottom: var(--space-2);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -117,7 +124,7 @@ view, text, button, input, textarea, picker, scroll-view, canvas {
   align-items: center;
   justify-content: center;
   height: 92rpx;
-  border-radius: 18rpx;
+  border-radius: var(--radius);
   font-size: 30rpx;
   font-weight: 600;
   letter-spacing: 1rpx;
@@ -130,7 +137,7 @@ view, text, button, input, textarea, picker, scroll-view, canvas {
 .btn-plain { background: var(--blue-soft); color: var(--blue-ink); }
 .btn-danger-plain { background: var(--red-soft); color: var(--red); }
 .btn-disabled { background: #C7D0DD !important; color: #FFFFFF !important; }
-.btn-sm { height: 68rpx; font-size: 26rpx; padding: 0 26rpx; border-radius: 14rpx; }
+.btn-sm { height: 68rpx; font-size: 26rpx; padding: 0 26rpx; border-radius: var(--radius-sm); }
 .btn-hover { opacity: 0.86; }
 
 /* ============ 标签 ============ */
@@ -155,7 +162,7 @@ view, text, button, input, textarea, picker, scroll-view, canvas {
 .field-label {
   font-size: 26rpx;
   color: var(--ink-2);
-  margin-bottom: 12rpx;
+  margin-bottom: var(--space-1);
   display: flex;
   align-items: center;
 }
@@ -166,9 +173,9 @@ view, text, button, input, textarea, picker, scroll-view, canvas {
   line-height: 92rpx;
   background: #F5F7FB;
   border: 2rpx solid #E3E9F2;
-  border-radius: 16rpx;
-  padding: 0 26rpx;
-  font-size: 30rpx;
+  border-radius: var(--radius-sm);
+  padding: 0 24rpx;
+  font-size: 28rpx;
   color: var(--ink);
 }
 .field-textarea {
@@ -176,8 +183,8 @@ view, text, button, input, textarea, picker, scroll-view, canvas {
   min-height: 180rpx;
   background: #F5F7FB;
   border: 2rpx solid #E3E9F2;
-  border-radius: 16rpx;
-  padding: 22rpx 26rpx;
+  border-radius: var(--radius-sm);
+  padding: 22rpx 24rpx;
   font-size: 28rpx;
   color: var(--ink);
 }
@@ -186,9 +193,9 @@ view, text, button, input, textarea, picker, scroll-view, canvas {
   line-height: 92rpx;
   background: #F5F7FB;
   border: 2rpx solid #E3E9F2;
-  border-radius: 16rpx;
-  padding: 0 26rpx;
-  font-size: 30rpx;
+  border-radius: var(--radius-sm);
+  padding: 0 24rpx;
+  font-size: 28rpx;
   color: var(--ink);
   display: flex;
   align-items: center;
@@ -244,7 +251,7 @@ view, text, button, input, textarea, picker, scroll-view, canvas {
 .sheet {
   width: 100%;
   background: #FFFFFF;
-  border-radius: 32rpx 32rpx 0 0;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   max-height: 86vh;
   overflow: hidden;
 }

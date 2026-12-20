@@ -139,8 +139,8 @@ export default {
 <style scoped>
 .badge {
   position: relative;
-  border-radius: 32rpx;
-  padding: 36rpx 34rpx 30rpx;
+  border-radius: var(--radius-lg);
+  padding: 32rpx;
   /* v6：参会证正面同步为浅蓝渐变 + 深蓝字，原来的金色元素改为中蓝 */
   color: #123258;
   background: linear-gradient(155deg, var(--hero-from) 0%, var(--hero-via) 48%, var(--hero-to) 100%);

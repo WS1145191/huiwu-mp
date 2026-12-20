@@ -228,6 +228,15 @@ huiwu-mp/
 - **保留未动**：全部业务逻辑、模板结构、云函数 `huiwu-api`（未部署，不用重新部署）；金色按钮（`btn-gold`：口令签到提交、查看参会证等）、绿色成功态/已签到、红色删除、淡金/淡绿/淡紫快捷入口等状态色与多色卡片。
 - **验证**：重建 `EXITCODE=0`，清编译缓存后 `cli.bat auto --auto-port 9421`，`v6-shots.cjs` 截主页两屏 + 议程/资料/签到/管理端/参会证/报名共 10 张；`v6-states.cjs` 只改模拟器内存/本地状态补截 12 个状态：创建/加入弹层、管理端议程/资料/成员/设置四个 tab、全屏投屏层、签到等待状态头 + 扫码框、报名表单；`v6-sheet.py` 拼出 `v6-overview.png`。截图里不再出现旧深蓝实心按钮或深蓝页头。源码与产物里已搜不到 `--navy` 变量与旧深蓝色值。
 
+### v7 按「六步流程」做小步改版（2026-12-21 02:55 前后，当前源码与产物状态）
+
+依据用户提供的《同样用 AI 做页面，为什么你的像作业，别人的像产品？》六步建议，在 v6 上只做不改筋骨的收拢：不改页面结构、模板逻辑与云函数，重点是把已经在 App.vue 集中的设计变量补齐，并修正层级、留白、主操作一致性与两处反馈。
+
+- **第 1 步 全局规则**：`App.vue` 新增 `--radius-sm: 16rpx`、`--radius-lg: 32rpx`、`--space-1…4: 8/16/24/32rpx`；`.card-title` 30rpx/600 → 32rpx/700；`.card` 内边距 30 → 32rpx；`.btn` 圆角 18 → 22rpx、`.btn-sm` 14 → 16rpx；`.field-input / .field-textarea / .field-picker` 字号 30 → 28rpx、内边距 26 → 24rpx、圆角走 `--radius-sm`。规范预览页见 `tests/v7-tokens-preview.html`（仅核对用，不进小程序包）。
+- **第 2 步 页面结构与留白**：`index.vue` 主视觉 padding 34/34/38 → 28rpx、`.hero-top` 下边距 30 → 20rpx、标题 40 → 36rpx、副题 25 → 24rpx、圆环透明度 0.34/0.18 → 0.24/0.12，`.group-title` 18/14 → 16/12rpx、`.conf-card` 26/28 → 28rpx；`home.vue` 主视觉 padding 34 → 28rpx、眉题下边距 12 → 8rpx、meta 上边距 22 → 16rpx、统计区 30/26 → 24/20rpx、会议号 22 → 16rpx、标题 40 → 36rpx，`.quick-item` padding 28/26 → 28rpx、`.quick-name` 32 → 30rpx、`.quick-desc` 23 → 22rpx、`.more` 链接改深蓝 `--blue-ink`；`agenda / material / checkin / pass / signup / admin` 页头统一圆角 `--radius-lg` 并改用 32rpx 内边距，卡片间距 22 → 24rpx。
+- **第 3 步 功能反馈（逻辑不动）**：`checkin.vue` 口令提交按钮 busy 时显示「提交中…」并加 `btn-disabled`；占位文案改「输入 6 位数字口令」，避免 6 位口令提示被输入框截断。`signup.vue` 成功页主按钮由 `btn-gold` 改 `btn-primary`（中亮蓝）。其余主流程经走查：`api()` 永远 resolve、`loading` 不会卡死；报名表单未填完按钮置灰且点击有 toast、提交中显示「提交中…」、失败保留已填内容；加入会议搜索有「正在搜索…」与无结果文案；参会证刷新有 toast；首页加载失败显示错误与前往入口。
+- **第 4/5 步 验收**：重建 `EXITCODE=0`，云函数产物哈希与源码一致（云函数未改）；清缓存后 `cli.bat auto --auto-port 9421`；`v7-shots.cjs` 截八页与报名/管理端名单共 10 张；`v7-states.cjs` 补截弹层 / 各管理 tab / 投屏 / 等待签到 / 报名表单；`v7-content.cjs` 在模拟器运行时内存注入 39 字会议名、长地点、135 字简介、5 个议程环节、3 份不同格式资料做真实内容压测（未写云端），长标题自动换行、角色标签与按钮未被挤走；`v7-check.cjs` 验证口令提交中、真实搜索命中与无结果、报名禁用/可提交/提交中文案、管理端添加议程弹层（只打开不保存）。`v7-sheet.py` 生成 `v7-overview.png`（v6 原版与 v7 改后四屏并排）与 `v7-content-overview.png`（长内容实拍）。
+- **第 6 步 收尾**：未引入外部插画或图片资产（小程序包体与风格协调成本高，本轮跳过）；发布副本 `huiwu-mp` 的截图经 `v7-publish-shots.py` 遮挡管理端 / 投屏 / 参会证二维码与名单手机号后再提交；本地 `tests` 原图保持不动。本地回归 33 passed, 0 failed。
 #### 部署通道实测记录
 
 - **当前成功路径：`cli.bat cloud functions deploy --names huiwu-api --remote-npm-install`**（开发者工具 `2.02.2612182 Nightly`，项目指向 `unpackage/dist/build/mp-weixin`），回读至 `conference-mp-tests/v2-remote-final` 核对哈希。

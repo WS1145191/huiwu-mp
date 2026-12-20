@@ -218,7 +218,7 @@ export default {
 
 <style scoped>
 .head {
-  border-radius: 28rpx; padding: 30rpx; margin-bottom: 22rpx;
+  border-radius: var(--radius-lg); padding: 32rpx; margin-bottom: 24rpx;
   /* v6：页头统一为浅蓝渐变 + 深蓝字 */
   background: linear-gradient(150deg, var(--hero-from) 0%, var(--hero-via) 52%, var(--hero-to) 100%); color: #123258;
   border: 2rpx solid var(--blue-line);
@@ -227,7 +227,7 @@ export default {
 .head-title { font-size: 36rpx; font-weight: 700; }
 .head-sub { font-size: 25rpx; color: rgba(18, 50, 88, 0.82); margin-top: 8rpx; }
 
-.filter { white-space: nowrap; margin-bottom: 22rpx; }
+.filter { white-space: nowrap; margin-bottom: 24rpx; }
 .filter-item {
   display: inline-block; padding: 12rpx 26rpx; margin-right: 14rpx; font-size: 25rpx;
   background: #FFFFFF; color: var(--ink-2); border-radius: 999rpx; border: 2rpx solid var(--line);
@@ -236,7 +236,7 @@ export default {
 .filter-item.active { background: var(--blue); color: #FFFFFF; border-color: var(--blue); font-weight: 600; }
 
 .mat-card {
-  background: #FFFFFF; border-radius: var(--radius); padding: 28rpx; margin-bottom: 22rpx;
+  background: #FFFFFF; border-radius: var(--radius); padding: 28rpx; margin-bottom: 24rpx;
   box-shadow: 0 6rpx 24rpx rgba(42, 114, 206, 0.07);
 }
 .mat-icon {
