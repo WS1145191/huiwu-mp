@@ -1,0 +1,6 @@
+{
+  "navigationBarTitleText": "会务管理",
+  "usingComponents": {
+    "qr-code": "../../components/qr-code"
+  }
+}

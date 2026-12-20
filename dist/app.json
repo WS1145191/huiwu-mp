@@ -1,0 +1,52 @@
+{
+  "pages": [
+    "pages/index/index",
+    "pages/home/home",
+    "pages/agenda/agenda",
+    "pages/material/material",
+    "pages/signup/signup",
+    "pages/pass/pass",
+    "pages/checkin/checkin",
+    "pages/admin/admin"
+  ],
+  "window": {
+    "navigationBarTextStyle": "black",
+    "navigationBarTitleText": "智会 · 会务通",
+    "navigationBarBackgroundColor": "#AECFF8",
+    "backgroundColor": "#F1F6FD"
+  },
+  "tabBar": {
+    "color": "#7C8AA0",
+    "selectedColor": "#2A72CE",
+    "backgroundColor": "#FFFFFF",
+    "borderStyle": "white",
+    "list": [
+      {
+        "pagePath": "pages/index/index",
+        "text": "我的会议",
+        "iconPath": "static/tab-home.png",
+        "selectedIconPath": "static/tab-home-on.png"
+      },
+      {
+        "pagePath": "pages/agenda/agenda",
+        "text": "议程",
+        "iconPath": "static/tab-agenda.png",
+        "selectedIconPath": "static/tab-agenda-on.png"
+      },
+      {
+        "pagePath": "pages/material/material",
+        "text": "资料",
+        "iconPath": "static/tab-file.png",
+        "selectedIconPath": "static/tab-file-on.png"
+      },
+      {
+        "pagePath": "pages/checkin/checkin",
+        "text": "签到",
+        "iconPath": "static/tab-checkin.png",
+        "selectedIconPath": "static/tab-checkin-on.png"
+      }
+    ]
+  },
+  "lazyCodeLoading": "requiredComponents",
+  "usingComponents": {}
+}

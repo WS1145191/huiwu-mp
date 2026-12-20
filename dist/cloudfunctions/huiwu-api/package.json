@@ -1,0 +1,9 @@
+{
+  "name": "api",
+  "version": "1.0.0",
+  "description": "会务系统云函数：报名、议程、资料、签到码核验与管理端数据",
+  "main": "index.js",
+  "dependencies": {
+    "wx-server-sdk": "5.0.1-beta.2"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "navigationBarTitleText": "我的参会证",
+  "usingComponents": {
+    "qr-code": "../../components/qr-code"
+  }
+}

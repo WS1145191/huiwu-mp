@@ -1,0 +1,1 @@
+"use strict";Object.defineProperty(exports,Symbol.toStringTag,{value:"Module"});const e=require("./common/vendor.js"),o=require("./common/config.js");Math;const r={onLaunch(){e.wx$1.cloud?e.wx$1.cloud.init({env:o.CLOUD_ENV,traceUser:!0}):console.error("当前微信基础库不支持云开发，请升级微信或开发者工具")}};function t(){return{app:e.createSSRApp(r)}}t().app.mount("#app"),exports.createApp=t;

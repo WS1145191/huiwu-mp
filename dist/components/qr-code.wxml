@@ -1,0 +1,1 @@
+<view class="qr-wrap data-v-751a2af8" style="{{'width:' + c + ';' + ('height:' + d)}}"><view wx:for="{{a}}" wx:for-item="run" wx:key="a" class="qr-run data-v-751a2af8" style="{{'left:' + run.b + ';' + ('top:' + run.c) + ';' + ('width:' + run.d) + ';' + ('height:' + run.e) + ';' + ('background-color:' + b)}}"></view></view>

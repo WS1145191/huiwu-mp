@@ -1,0 +1,1 @@
+"use strict";exports.CLOUD_ENV="enormous-whitefish-d2cw58cfd0f46",exports.CLOUD_FUNCTION="huiwu-api",exports.CURRENT_CONF_KEY="hw_current_conf",exports.MATERIAL_DIR="materials/",exports.MATERIAL_FILTER_KEY="material_agenda_filter",exports.MAX_REFRESH=600,exports.MIN_REFRESH=10,exports.REFRESH_PRESETS=[15,30,60,120],exports.ROLE_LABEL={owner:"主办者",admin:"管理员",participant:"参与者"};
