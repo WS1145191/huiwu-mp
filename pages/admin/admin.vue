@@ -29,7 +29,7 @@
         <!-- v8：六个标签改为两行三列全部露出，不再靠横滑，成员 / 会议设置一眼可见 -->
         <view class="tabs">
           <view class="tab" :class="{ active: tab === 'board' }" @tap="tab = 'board'">签到码与大屏</view>
-          <view class="tab" :class="{ active: tab === 'signups' }" @tap="tab = 'signups'">报名与签到<text v-if="pendingBadge" class="tab-dot">{{ pendingBadge }}</text></view>
+          <view class="tab" :class="{ active: tab === 'signups' }" @tap="tab = 'signups'">报名与签到<text v-if="pendingCount" class="tab-dot">{{ pendingCount }}</text></view>
           <view class="tab" :class="{ active: tab === 'agenda' }" @tap="tab = 'agenda'">议程</view>
           <view class="tab" :class="{ active: tab === 'material' }" @tap="tab = 'material'">资料</view>
           <view class="tab" :class="{ active: tab === 'members' }" @tap="tab = 'members'">成员</view>
@@ -476,7 +476,6 @@ export default {
       keepOn: false,
       zoomMode: false,
       switchShow: false,
-      pendingBadge: 0,
       codeFormShow: false,
       codeForm: { refreshSeconds: 60, customRefresh: '', mode: 'manual', expireDate: '', expireTime: '' },
       presets: REFRESH_PRESETS
@@ -619,14 +618,7 @@ export default {
       await this.loadAdminData(false)
       this.loading = false
       if (this.conf) this.startTimer()
-      // v8：顶部标签上的待审核角标（进页面时从 listMine 取一次，不参与 3 秒轮询）
-      if (this.conf) {
-        const mine = await api('listMine')
-        if (mine.ok) {
-          const cur = (mine.data.list || []).find((c) => c._id === this.conf._id)
-          this.pendingBadge = cur ? (cur.pendingCount || 0) : 0
-        }
-      }
+      // 待审核角标直接由 adminData 返回的 signups 计算（pendingCount），不再额外调 listMine（会按会议数放大读次数）
     },
     async loadAdminData(silent) {
       const confId = getCurrentConfId()
@@ -667,13 +659,19 @@ export default {
       this.stopTimer()
       this.timer = setInterval(() => {
         this.now = Date.now() + this.offset
+        // 只有「签到码与大屏」标签需要定时轮询（二维码每 3 秒刷新、倒计时到期换码）；
+        // 报名/议程/资料/成员/设置这些标签由操作后或切回时刷新，不在这里空转，避免每 3 秒一次全量读。
+        if (this.tab !== 'board') return
+        const active = this.sessionState === 'active'
         // 倒计时归零：立即拉取新码（正常情况下 3 秒轮询也会拿到）
-        if (this.sessionState === 'active' && this.remain <= 0) {
+        if (active && this.remain <= 0) {
           this.lastFetch = Date.now()
           this.loadAdminData(true)
           return
         }
-        if (!this.lastFetch || Date.now() - this.lastFetch > 3000) {
+        // 进行中 3 秒一次；未开始/已截止/已过期时没人操作就不会变，放宽到 15 秒（仍能感知其他管理员新开的码）
+        const interval = active ? 3000 : 15000
+        if (!this.lastFetch || Date.now() - this.lastFetch > interval) {
           this.lastFetch = Date.now()
           this.loadAdminData(true)
         }
@@ -821,7 +819,6 @@ export default {
       }
       okToast(`已通过 ${s.name}`)
       this.loadAdminData(true)
-      this.pendingBadge = Math.max(0, this.pendingBadge - 1)
     },
     async rejectSignup(s) {
       const yes = await confirmModal('拒绝报名', `确定拒绝「${s.name}」的报名申请吗？拒绝后对方可以重新提交报名。`)
@@ -834,7 +831,6 @@ export default {
       }
       okToast('已拒绝')
       this.loadAdminData(true)
-      this.pendingBadge = Math.max(0, this.pendingBadge - 1)
     },
     // ---------- 补签 / 扫参会证 ----------
     async manualCheckin() {
@@ -1107,6 +1103,11 @@ export default {
   watch: {
     tab(val) {
       if (val === 'members' && this.conf) this.loadMembers()
+      // 切回需要最新数据的标签时立即刷新一次（轮询只在签到码标签进行）
+      if ((val === 'board' || val === 'signups') && this.conf) {
+        this.lastFetch = Date.now()
+        this.loadAdminData(true)
+      }
     }
   }
 }

@@ -8,7 +8,7 @@
         <view class="brand row">
           <text class="brand-name">智会 · 会务通</text>
         </view>
-        <view class="admin-entry" v-if="hasManaged" @tap="goAdmin">管理端</view>
+      <view class="admin-entry" v-if="hasManaged" @tap="goAdmin">管理端</view>
       </view>
       <view class="hero-eyebrow">我的会议</view>
       <view class="hero-title">创建、加入、管理你的会议</view>
@@ -59,7 +59,7 @@
         <view class="conf-card archived" v-for="c in archived" :key="c._id">
           <view class="row between">
             <view class="conf-name ellipsis2">{{ c.name }}</view>
-            <view class="role-tag role-archived">已归档</view>
+        <view class="role-tag role-archived">已归档</view>
           </view>
           <view class="conf-meta">{{ dateLabel(c.date) }} · {{ c.venue }} · 会议号 {{ c.confNo }}</view>
           <view class="row between mt16">
@@ -215,7 +215,8 @@ export default {
     created() { return this.activeList.filter((c) => c.role === 'owner') },
     managed() { return this.activeList.filter((c) => c.role === 'admin') },
     joined() { return this.activeList.filter((c) => c.role === 'participant') },
-    hasManaged() { return this.created.length > 0 || this.managed.length > 0 }
+    // 归档的会议里可能也有主办/管理的：管理端「切换会议」能看到已归档的主办会议并恢复，所以这里一并计入
+    hasManaged() { return this.list.some((c) => c.role === 'owner' || c.role === 'admin') }
   },
   onLoad(options) {
     // 从好友分享的卡片进入：自动打开「加入会议」并预填会议号

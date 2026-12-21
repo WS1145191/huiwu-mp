@@ -244,6 +244,15 @@ huiwu-mp/
 - **方案**：不改集合权限，改为「谁操作写谁的文档、读取时合并」。`users` 集合新增 `kind=membership/review/checkin` 事件；`agenda/materials` 增加 `revision/deletion` 标记；`checkin_sessions` 以最大 round 为准并允许 `kind=closed` 关闭记录；`joinConf` 写入后回读校验，失败返回 `JOIN_FAILED`；`saveAgenda/deleteAgenda/deleteMaterial/reviewSignup/staffCheckin/staffManualCheckin/stopCode` 均改为事件式。报名编号加实例内互斥锁。
 - **建议落地**：`--ink-3` 调深为 `#64748B`；管理端 6 个标签两行三列；首页 hero 去会议号、简介卡去重复时间地点；普通参与者隐藏首页「管理端」入口；首页/管理端转发卡片带 `joinNo&joinName`，我的会议 `onLoad` 自动弹出加入；会议列表和管理端标签加待审核角标。
 - **验证**：`v2-test.cjs` 33 passed, 0 failed；`rls-sim.cjs` 20 passed, 0 failed（模拟只能改本人文档）；重建 `EXITCODE=0`；云函数部署回读 SHA-256 `43FF3042B310E4BD44EDB0F05D49439B9D4A18069FF094C50E97610390C41C31` 与本地一致；模拟器云调用 `listMine/getHome/adminData/searchConf/joinConf/memberList` 正常；`v8-shots/v8-states/v8-check.cjs` 截取八页、弹层、全屏投屏、等待签到、待审核角标、分享进入弹层。**仍待做**：两个真实微信号在体验版完成跨账号端到端实测。
+
+### v9 代码审查修复（2026-12-21 21:35 前后，当前源码、产物与云端状态）
+
+- **审查方式**：只读检查 v8 源码 + 在本地 `RLS_SIM=1` 桩件上对云函数做行为探测（`.tmp/hw-opt-probe*.cjs`，临时脚本未入库），复现出：连续 `setMemberRole` 会把先前管理员降级；编辑议程改 `kind` 不生效；同用户并发 `signup` 产生两条报名；并发 `checkin`/`reviewSignup` 各写两条事件；非成员 `codeStatus` 可拿实时口令与二维码载荷；退出后 `passInfo/mySignup` 仍返回数据。
+- **云函数修复**：`setMemberRole` 改基于原始 `conferences.members` 并写 `updatedAt`（`mergeMembers` 兼容无时间戳的旧 admin）；议程修订/删除改用 `event` 字段，`kind` 留给业务类型，`loadAgenda` 兼容 v8 旧 `kind:'revision'`；`signup` 锁内复查；新增 `acquireKeyLock/releaseKeyLock` 按 `signupId` 串行化 `checkin/staffCheckin/staffManualCheckin/reviewSignup`；`codeStatus/mySignup/passInfo` 改 `requireMember`，`codeStatus` 对普通成员不下发口令/载荷。
+- **前端修复**：`admin.vue` 去掉 `pendingBadge` 与 `refresh()` 里的 `listMine`，角标直接用 `pendingCount`；`startTimer` 只在 `tab==='board'` 轮询（active 3s / 非 active 15s），`watch.tab` 切回 `board/signups` 立即刷新；`index.vue` `hasManaged` 改为 `list.some(role 为 owner/admin)`；`signup.vue` 收到 `ALREADY` 调 `mySignup` 回填编号；`checkin.vue` 新增 `manualReady` 让按钮 6 位才可用。
+- **验证**：`v2-test.cjs` **39 passed, 0 failed**（33 项旧回归 + 6 项 v9 新用例）；`rls-sim.cjs` 20 passed, 0 failed；重建 `EXITCODE=0`；`huiwu-mp/dist` 与 `conference-mp/unpackage/dist/build/mp-weixin` 逐文件哈希一致（排除 `project.private.config.json`）；云函数部署后回读 `conference-mp-tests/remote-check-v9/huiwu-api/index.js` SHA-256 `7CBA19D57ABE5230DC8EED6A1FBBFBBDE7A4BFA2CA43FB417D899776B9FC52E9`，与本地源码/产物一致。模拟器运行时核对（`conference-mp-tests/v9-check.cjs`、`v9-check2.cjs`，仅改内存）：`pendingBadge` 已无、注入 1 条待审后标签显示 `1`、`tab=conf` 7 秒内 0 次 `adminData`、`tab=board` 7.5 秒内 2 次、口令 3 位按钮带 `btn-disabled` / 6 位不带。
+- **仍属限制**：互斥只在单个云函数实例内生效，多实例并发需数据库唯一约束/事务；真实两个微信号体验版端到端实测、正式 `SIGN_CODE_SECRET`、云存储上传预览、CSV 实点、真机扫码仍未覆盖。
+
 #### 部署通道实测记录
 
 - **当前成功路径：`cli.bat cloud functions deploy --names huiwu-api --remote-npm-install`**（开发者工具 `2.02.2612182 Nightly`，项目指向 `unpackage/dist/build/mp-weixin`），回读至 `conference-mp-tests/v2-remote-final` 核对哈希。

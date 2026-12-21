@@ -1,0 +1,9 @@
+index: {"list":[{"name":"11","role":"owner","status":"active","pendingCount":0}],"hasManaged":true}
+index admin-entry node: true
+admin initial: {"tab":"board","pendingCount":0,"pendingListLen":0,"hasPendingBadge":false,"sessionState":"active","loading":false}
+admin tab-dot present with 0 pending: false
+tab-dot text with 1 injected pending: "1"
+calls in 7s on tab=conf (expect 0): 0
+calls in 7.5s on tab=board (expect >=1, active->~2): {"calls":2,"sessionState":"active","tab":"board"}
+checkin manualReady: {"short":false,"full":true}
+checkin submit class with 3 digits: null

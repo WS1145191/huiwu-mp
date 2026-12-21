@@ -79,6 +79,27 @@ huiwu-mp/
 | 演示数据 | 未做 | 属于写云端数据的操作，留待确认后再准备一场完整演示会议 |
 | 上线项（正式密钥 / 资料上传 / CSV / 真机 / 事务唯一约束） | 未做 | 见 PLAN 的 P1/P2 |
 
+## v9 代码审查修复（相对 v8）
+
+对 v8 的事件式实现做了一轮只读审查，用本地 RLS 模拟桩件复现出以下问题并修复；云端已重新部署 `huiwu-api`，哈希与本地源码 / 产物一致。
+
+| 问题（v8） | 根因 | v9 修法 |
+| --- | --- | --- |
+| 连续指定管理员时，之前的管理员被降级 | `setMemberRole` 把 `getMember` 返回的**合并结果**写回原始 `conferences.members`，合并条目不含 `updatedAt`，下次合并时被本人 membership 的 participant 覆盖 | 改为读**原始会议文档**的 `members` 只改目标项并写 `updatedAt`；不在原始数组的成员补一条带授权时间的记录。`mergeMembers` 对旧数据里无时间戳的 admin 仍按授权处理 |
+| 编辑议程时改「类型」不生效 | v8 修订记录用 `kind:'revision'` 当事件标记，与业务类型 `kind` 撞名，用户选的类型被覆盖 | 修订/删除标记改用独立字段 `event:'revision'/'deletion'`，`kind` 保留业务类型；`loadAgenda` 兼容 v8 旧记录（丢弃 `kind:'revision'`、保留原类型） |
+| 同一用户并发报名产生两条报名、两个编号 | 重复检查在锁外 | 加锁后重新 `loadSignups` 复查，命中返回 `ALREADY` |
+| 并发签到 / 审核产生重复事件与流水 | 「读状态 → 写事件」未串行化 | 新增按 `signupId` 的实例内互斥 `acquireKeyLock('checkin:'+id / 'review:'+id)`，`checkin` / `staffCheckin` / `staffManualCheckin` / `reviewSignup` 全部包进临界区并在锁内复查 |
+| 非成员可调 `codeStatus` 拿到实时口令与二维码载荷 | 只校验会议存在，不校验成员 | 改为 `requireMember`；普通成员只返回状态/间隔，不再下发 `manualCode` 与 `code`；仅主办者/管理员拿到完整数据 |
+| 退出会议后仍能读参会证 / 报名 | `passInfo` / `mySignup` 不校验成员 | 两者改为 `requireMember`，退出后返回 `NOT_MEMBER`（`passInfo` 对已删除会议仍返回 `{pass:null}`） |
+| 管理端每 3 秒无差别全量轮询 | 定时器不区分标签，每次 `adminData` 约 8–10 次读 | 轮询只在「签到码与大屏」标签进行：进行中 3 秒、未开始/已截止 15 秒；切回 `board/signups` 立即刷一次。待审核角标改用 `adminData` 里的 `pendingCount`，去掉 `refresh()` 额外调 `listMine` |
+| 我的会议 `hasManaged` 忽略归档会议 | 只看 `created/managed`（已过滤归档） | 改为 `list.some(role 为 owner/admin)`，只有归档会议的主办者也能进管理端恢复 |
+| 报名 `ALREADY` 分支成功页没有编号 | 只设 `done/pending` 不回填 | 收到 `ALREADY` 后调 `mySignup` 回填真实编号与状态 |
+| 口令提交按钮未输满也可点 | 无按钮态 | 新增 `manualReady`（6 位数字），未满时按钮置灰并保留 toast 校验 |
+
+**验证**：`v2-test.cjs` 由 33 项扩到 **39 passed, 0 failed**（新增：连续授权三个管理员不降级、编辑议程改类型 + v8 旧修订兼容、并发报名/签到/审核各只生效一次、`codeStatus` 权限与载荷裁剪、退出后 `passInfo/mySignup/codeStatus` 被拒）；`rls-sim.cjs` **20 passed, 0 failed**；`huiwu-mp/tests` 与 `conference-mp-tests` 同步更新。重建 `EXITCODE=0`，`dist` 与最新构建逐文件哈希一致；云端回读 `index.js` SHA-256 `7CBA19D57ABE5230DC8EED6A1FBBFBBDE7A4BFA2CA43FB417D899776B9FC52E9`，与 `cloudfunctions/huiwu-api/index.js` 一致。模拟器运行时核对：管理端 `pendingBadge` 已移除、注入 1 条待审后「报名与签到」标签出现 `1` 角标、`tab=conf` 7 秒内 0 次 `adminData`、`tab=board` 7.5 秒内 2 次、口令 3 位时按钮带 `btn-disabled` / 6 位时可用。
+
+**仍属已知限制**：并发互斥只在单个云函数实例内生效，多实例同时写仍需数据库唯一约束或事务兜底；真实两个微信号在体验版上的端到端实测、正式 `SIGN_CODE_SECRET`、云存储上传预览、CSV 实点、真机扫码未在本轮覆盖。
+
 ## 许可
 
 本项目为课程 / 竞赛作品，二维码编码算法源自 Kazuhiko Arase 的 MIT 开源实现，详见 README 第七节。

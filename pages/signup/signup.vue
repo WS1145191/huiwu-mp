@@ -116,8 +116,15 @@ export default {
       if (!res.ok) {
         toast(res.msg || '报名失败')
         if (res.code === 'ALREADY') {
+          // 已有报名（例如上次提交成功但页面没来得及跳转）：回填真实状态与编号，而不是只显示一个没有编号的成功页
+          const cur = await api('mySignup', { confId })
+          if (cur.ok && cur.data.signup) {
+            this.no = cur.data.signup.no || ''
+            this.pending = cur.data.signup.status === 'pending'
+          } else {
+            this.pending = res.msg.indexOf('审核') !== -1
+          }
           this.done = true
-          this.pending = res.msg.indexOf('审核') !== -1
         }
         return
       }

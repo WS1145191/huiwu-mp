@@ -100,6 +100,17 @@
 - [x] **验证**：本地回归 33/33；RLS 模拟 20/20；重建 EXITCODE=0；云函数已部署并回读哈希一致（43FF3042…C41C31）；模拟器云调用与 v8 截图核对通过。
 - [ ] **待补**：两个真实微信号在体验版完成端到端实测；演示会议数据（需写云端，待确认）；正式 SIGN_CODE_SECRET、云存储上传预览、CSV 实点、真机扫码等上线项。
 
+## P0+++++++++++　v9 审查修复（并发 / 权限 / 轮询）—— 已完成
+
+- [x] **管理员连续授权被降级**：`setMemberRole` 改为基于原始会议文档的 `members` 修改并写 `updatedAt`；`mergeMembers` 兼容 v8 旧数据里无时间戳的 admin。
+- [x] **议程编辑类型不生效**：修订/删除标记改用独立字段 `event`，`kind` 保留业务类型；`loadAgenda` 兼容 v8 旧 `kind:'revision'` 记录。
+- [x] **并发重复**：`signup` 锁内复查；`checkin/staffCheckin/staffManualCheckin/reviewSignup` 用按 `signupId` 的 `acquireKeyLock` 串行化并在锁内复查。
+- [x] **越权读取**：`codeStatus/mySignup/passInfo` 改为 `requireMember`；`codeStatus` 对普通成员不下发 `manualCode/code`。
+- [x] **管理端轮询**：只在 `board` 标签轮询（进行中 3 秒 / 非进行中 15 秒），切回 `board/signups` 立即刷新；待审核角标改用 `adminData.pendingCount`，去掉额外 `listMine`。
+- [x] **前端小项**：`hasManaged` 计入归档会议；报名 `ALREADY` 回填编号；口令按钮 6 位才可点（`manualReady`）。
+- [x] **验证**：`v2-test.cjs` 39/39；`rls-sim.cjs` 20/20；重建 `EXITCODE=0`；云函数回读 SHA-256 `7CBA19D5…FC52E9`；模拟器运行时核对角标 / 轮询次数 / 口令按钮态。
+- [ ] **仍属限制**：实例内互斥不覆盖多实例并发（需唯一约束/事务）；真实双微信号体验版端到端实测未做。
+
 ---
 ## P1　上线前必须处理（安全 / 权限 / 数据正确性）
 

@@ -65,7 +65,7 @@
         <view class="card-title"><view class="left"><view class="bar"></view>口令签到</view><view class="muted">扫码失败时使用</view></view>
         <view class="row">
           <input class="field-input flex1 code-input" type="number" v-model="manualCode" placeholder="输入 6 位数字口令" placeholder-class="placeholder" maxlength="6" />
-          <view class="btn btn-gold btn-sm" :class="{ 'btn-disabled': busy }" style="margin-left: 16rpx; height: 92rpx" hover-class="btn-hover" @tap="manualSubmit">{{ busy ? '提交中…' : '提交' }}</view>
+          <view class="btn btn-gold btn-sm" :class="{ 'btn-disabled': busy || !manualReady }" style="margin-left: 16rpx; height: 92rpx" hover-class="btn-hover" @tap="manualSubmit">{{ busy ? '提交中…' : '提交' }}</view>
         </view>
         <view class="muted mt16">口令由主办方在大屏公布，同样每 {{ refreshSeconds }} 秒更新。</view>
       </view>
@@ -166,6 +166,10 @@ export default {
     },
     methodLabel() {
       return METHOD[this.mySignup && this.mySignup.checkinMethod] || '现场签到'
+    },
+    // 口令为 6 位数字：未输满时提交按钮置灰（仍需保留校验提示，避免用户不知道原因）
+    manualReady() {
+      return /^\d{6}$/.test(String(this.manualCode).trim())
     }
   },
   onShow() {

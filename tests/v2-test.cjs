@@ -533,8 +533,169 @@ async function createConf(openid, name, date) {
     assert.equal(r.ok, true)
     r = await call('uB', { action: 'getHome', confId: confA.id })
     assert.equal(r.code, 'NOT_MEMBER')
+    r = await call('uB', { action: 'passInfo', confId: confA.id })
+    assert.equal(r.code, 'NOT_MEMBER')
+    r = await call('uB', { action: 'mySignup', confId: confA.id })
+    assert.equal(r.code, 'NOT_MEMBER')
+    r = await call('uB', { action: 'codeStatus', confId: confA.id })
+    assert.equal(r.code, 'NOT_MEMBER')
     r = await call('uA', { action: 'leaveConf', confId: confA.id })
     assert.equal(r.code, 'FORBIDDEN')
+  })
+
+  // ===== v9：针对代码审查发现的问题补回归 =====
+  await test('v9 连续指定多个管理员不会把之前的管理员降级', async () => {
+    const c = await createConf('uG', '授权测试会')
+    for (const u of ['uH', 'uI', 'uJ']) {
+      const j = await call(u, { action: 'joinConf', confNo: c.confNo })
+      assert.equal(j.ok, true, JSON.stringify(j))
+    }
+    let r = await call('uG', { action: 'setMemberRole', confId: c.id, openid: 'uH', role: 'admin' })
+    assert.equal(r.ok, true)
+    r = await call('uG', { action: 'setMemberRole', confId: c.id, openid: 'uI', role: 'admin' })
+    assert.equal(r.ok, true)
+    r = await call('uG', { action: 'setMemberRole', confId: c.id, openid: 'uJ', role: 'admin' })
+    assert.equal(r.ok, true)
+    for (const u of ['uH', 'uI', 'uJ']) {
+      const h = await call(u, { action: 'getHome', confId: c.id })
+      assert.equal(h.ok, true)
+      assert.equal(h.data.myRole, 'admin', u + ' 应为 admin，实际 ' + h.data.myRole)
+    }
+    // 原始会议文档里的成员条目仍保留各自的 updatedAt
+    const raw = store.data.conferences.find((x) => x._id === c.id)
+    for (const u of ['uH', 'uI', 'uJ']) {
+      assert.ok(raw.members.find((m) => m.openid === u).updatedAt > 0, u + ' 丢了 updatedAt')
+    }
+    // 取消其中一个，其余仍保持 admin
+    r = await call('uG', { action: 'setMemberRole', confId: c.id, openid: 'uI', role: 'participant' })
+    assert.equal(r.ok, true)
+    assert.equal((await call('uI', { action: 'getHome', confId: c.id })).data.myRole, 'participant')
+    assert.equal((await call('uH', { action: 'getHome', confId: c.id })).data.myRole, 'admin')
+    assert.equal((await call('uJ', { action: 'getHome', confId: c.id })).data.myRole, 'admin')
+    // 再授权回来
+    r = await call('uG', { action: 'setMemberRole', confId: c.id, openid: 'uI', role: 'admin' })
+    assert.equal(r.ok, true)
+    assert.equal((await call('uI', { action: 'getHome', confId: c.id })).data.myRole, 'admin')
+    assert.equal((await call('uH', { action: 'getHome', confId: c.id })).data.myRole, 'admin')
+  })
+
+  await test('v9 管理员编辑议程时修改类型 kind 能生效，且兼容 v8 旧修订记录', async () => {
+    const c = await createConf('uK', '议程类型会')
+    await call('uL', { action: 'joinConf', confNo: c.confNo })
+    await call('uK', { action: 'setMemberRole', confId: c.id, openid: 'uL', role: 'admin' })
+    let r = await call('uK', { action: 'saveAgenda', confId: c.id, form: { title: '原报告', kind: '报告', day: todayCN(), startTime: '09:00', endTime: '10:00' } })
+    assert.equal(r.ok, true)
+    const aid = r.data.id
+    // 管理员 uL 编辑别人创建的议程并改类型
+    r = await call('uL', { action: 'saveAgenda', confId: c.id, id: aid, form: { title: '改成圆桌', kind: '圆桌', day: todayCN(), startTime: '09:30', endTime: '10:30' } })
+    assert.equal(r.ok, true, JSON.stringify(r))
+    let h = await call('uK', { action: 'getHome', confId: c.id })
+    let a = h.data.agenda.find((x) => x._id === aid)
+    assert.equal(a.title, '改成圆桌')
+    assert.equal(a.kind, '圆桌')
+    assert.equal(a.startTime, '09:30')
+    // 修订记录用 event 标记，kind 保留业务类型
+    const rev = store.data.agenda.find((x) => x.targetId === aid && x.event === 'revision')
+    assert.ok(rev)
+    assert.equal(rev.kind, '圆桌')
+    // 模拟 v8 旧数据：没有 event 字段、kind 被写成 'revision'，业务类型丢失
+    const raw = store.data.agenda.find((x) => x._id === aid)
+    raw.kind = '报告'
+    const oldRev = store.data.agenda.filter((x) => x.event === 'revision')
+    for (const x of oldRev) { delete x.event; x.kind = 'revision' }
+    h = await call('uK', { action: 'getHome', confId: c.id })
+    a = h.data.agenda.find((x) => x._id === aid)
+    assert.equal(a.title, '改成圆桌')
+    assert.equal(a.kind, '报告', 'v8 旧修订不含业务类型，应保留原类型而不是 revision')
+    // 旧数据上再编辑一次（v9 修订），类型恢复可改
+    r = await call('uK', { action: 'saveAgenda', confId: c.id, id: aid, form: { title: '改回报告', kind: '报告', day: todayCN(), startTime: '09:30', endTime: '10:30' } })
+    assert.equal(r.ok, true)
+    h = await call('uK', { action: 'getHome', confId: c.id })
+    a = h.data.agenda.find((x) => x._id === aid)
+    assert.equal(a.title, '改回报告')
+    assert.equal(a.kind, '报告')
+    // 删除：v9 用 event='deletion'，旧 v8 的 kind='deletion' 也要能识别
+    r = await call('uL', { action: 'deleteAgenda', id: aid })
+    assert.equal(r.ok, true)
+    h = await call('uK', { action: 'getHome', confId: c.id })
+    assert.equal(h.data.agenda.some((x) => x._id === aid), false)
+  })
+
+  await test('v9 并发双击：同一用户同时报名只成功一次、只占一个编号', async () => {
+    const c = await createConf('uM', '并发报名会')
+    await call('uN', { action: 'joinConf', confNo: c.confNo })
+    const form = { name: '并发者', org: '测试系', phone: '13800138002' }
+    const pair = await Promise.all([
+      call('uN', { action: 'signup', confId: c.id, form }),
+      call('uN', { action: 'signup', confId: c.id, form })
+    ])
+    assert.equal(pair.filter((x) => x.ok).length, 1, JSON.stringify(pair))
+    assert.equal(pair.find((x) => !x.ok).code, 'ALREADY')
+    const rows = store.data.signups.filter((s) => s.confId === c.id && s.openid === 'uN')
+    assert.equal(rows.length, 1)
+  })
+
+  await test('v9 并发双击：同一用户同时签到只成功一次、只写一条签到事件', async () => {
+    const c = await createConf('uO', '并发签到会')
+    await call('uP', { action: 'joinConf', confNo: c.confNo })
+    await call('uP', { action: 'signup', confId: c.id, form: { name: '并发签到', org: '测试系', phone: '13800138003' } })
+    const s = await call('uO', { action: 'startCode', confId: c.id, refreshSeconds: 60, mode: 'manual' })
+    assert.equal(s.ok, true)
+    const code = s.data.manualCode
+    const pair = await Promise.all([
+      call('uP', { action: 'checkin', confId: c.id, manualCode: code }),
+      call('uP', { action: 'checkin', confId: c.id, manualCode: code })
+    ])
+    assert.equal(pair.filter((x) => x.ok).length, 1, JSON.stringify(pair))
+    assert.equal(pair.find((x) => !x.ok).code, 'ALREADY_CHECKED')
+    const events = store.data.users.filter((u) => u.kind === 'checkin' && u.signupId === store.data.signups.find((x) => x.confId === c.id).id || (u.kind === 'checkin' && u.confId === c.id))
+    assert.equal(events.length, 1, '签到事件条数 ' + events.length)
+    assert.equal(store.data.checkins.filter((x) => x.confId === c.id).length, 1)
+  })
+
+  await test('v9 并发审核：两个管理员同时点通过只生效一次、只写一条审核事件', async () => {
+    const c = await createConf('uQ', '并发审核会')
+    await call('uR', { action: 'joinConf', confNo: c.confNo })
+    await call('uS', { action: 'joinConf', confNo: c.confNo })
+    await call('uQ', { action: 'setAudit', confId: c.id, needAudit: true })
+    await call('uQ', { action: 'setMemberRole', confId: c.id, openid: 'uR', role: 'admin' })
+    const sg = await call('uS', { action: 'signup', confId: c.id, form: { name: '待审者', org: '测试系', phone: '13800138004' } })
+    assert.equal(sg.ok, true, JSON.stringify(sg))
+    const pair = await Promise.all([
+      call('uQ', { action: 'reviewSignup', confId: c.id, signupId: sg.data.id, decision: 'approve' }),
+      call('uR', { action: 'reviewSignup', confId: c.id, signupId: sg.data.id, decision: 'approve' })
+    ])
+    assert.equal(pair.filter((x) => x.ok).length, 1, JSON.stringify(pair))
+    assert.equal(pair.find((x) => !x.ok).code, 'ALREADY_REVIEWED')
+    assert.equal(store.data.users.filter((u) => u.kind === 'review' && u.confId === c.id).length, 1)
+    const h = await call('uQ', { action: 'getHome', confId: c.id })
+    assert.equal(h.data.stats.total, 1)
+    assert.equal(h.data.stats.pending, 0)
+  })
+
+  await test('v9 签到状态接口：非成员被拒；普通成员拿不到口令和二维码载荷，管理员可以', async () => {
+    const c = await createConf('uT', '状态接口会')
+    await call('uU', { action: 'joinConf', confNo: c.confNo })
+    await call('uT', { action: 'startCode', confId: c.id, refreshSeconds: 60, mode: 'manual' })
+    // 非成员
+    let r = await call('uV', { action: 'codeStatus', confId: c.id })
+    assert.equal(r.code, 'NOT_MEMBER')
+    // 普通成员：只有状态，无口令/载荷
+    r = await call('uU', { action: 'codeStatus', confId: c.id })
+    assert.equal(r.ok, true)
+    assert.equal(r.data.session.status, 'active')
+    assert.equal(r.data.session.manualCode, undefined)
+    assert.equal(r.data.session.code, undefined)
+    // 管理员/主办者：完整数据
+    r = await call('uT', { action: 'codeStatus', confId: c.id })
+    assert.equal(r.ok, true)
+    assert.match(r.data.session.manualCode, /^\d{6}$/)
+    assert.ok(r.data.session.code && r.data.session.code.sig)
+    // 非成员其它入口
+    r = await call('uV', { action: 'mySignup', confId: c.id })
+    assert.equal(r.code, 'NOT_MEMBER')
+    r = await call('uV', { action: 'passInfo', confId: c.id })
+    assert.equal(r.code, 'NOT_MEMBER')
   })
 
   await test('非法 action 返回 NO_ACTION；无 OPENID 拒绝登录类操作', async () => {
