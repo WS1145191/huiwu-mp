@@ -35,7 +35,6 @@
           <view class="hero-stat-label">到会率</view>
         </view>
       </view>
-      <view class="hero-no" v-if="conf.confNo">会议号 {{ conf.confNo }}</view>
     </view>
 
     <view v-if="loading" class="empty">
@@ -124,8 +123,6 @@
         <view class="intro-text">{{ conf.intro }}</view>
         <view class="divider"></view>
         <view class="info-row"><text class="info-k">主办</text><text class="info-v">{{ conf.organizer || '—' }}</text></view>
-        <view class="info-row"><text class="info-k">时间</text><text class="info-v">{{ conf.date }}（{{ weekOf(conf.date) }}）</text></view>
-        <view class="info-row"><text class="info-k">地点</text><text class="info-v">{{ conf.venue }}</text></view>
         <view class="info-row"><text class="info-k">会议号</text><text class="info-v">{{ conf.confNo }}</text></view>
       </view>
 
@@ -212,11 +209,34 @@ export default {
       const res = await api('getHome', { confId })
       this.loading = false
       if (!res.ok) {
-        if (res.code === 'NOT_MEMBER' || res.code === 'NOT_FOUND') {
+        if (res.code === 'NOT_FOUND') {
           clearCurrentConfId()
           this.needJoin = true
           this.conf = null
-          this.errMsg = res.code === 'NOT_FOUND' ? '这场会议不存在或已被删除' : '你还不是这场会议的成员'
+          this.errMsg = '这场会议不存在或已被删除'
+          return
+        }
+        if (res.code === 'NOT_MEMBER') {
+          // 成员关系可能刚写入（或本人已退出）：重新拉一次「我的会议」，还不在列表里才提示不是成员
+          const mine = await api('listMine')
+          const inList = mine.ok && (mine.data.list || []).some((c) => c._id === confId)
+          if (inList) {
+            const again = await api('getHome', { confId })
+            if (again.ok) {
+              this.needJoin = false
+              this.conf = again.data.conf
+              this.myRole = again.data.myRole || 'participant'
+              this.agenda = again.data.agenda || []
+              this.stats = again.data.stats
+              this.mySignup = again.data.mySignup
+              this.session = again.data.session || { status: 'none' }
+              return
+            }
+          }
+          clearCurrentConfId()
+          this.needJoin = true
+          this.conf = null
+          this.errMsg = '你还不是这场会议的成员'
           return
         }
         this.needJoin = true
@@ -268,6 +288,17 @@ export default {
       // #ifdef MP-WEIXIN
       wx.navigateTo({ url: '/pages/admin/admin' })
       // #endif
+    },
+    // v8：转发会议（右上角「…」→ 转发给朋友），好友点开自动弹出加入会议
+    onShareAppMessage() {
+      if (this.conf) {
+        return { title: `邀请你参加「${this.conf.name}」`, path: `/pages/index/index?joinNo=${this.conf.confNo}&joinName=${encodeURIComponent(this.conf.name)}` }
+      }
+      return { title: '智会 · 会务通 — 学术会议会务服务', path: '/pages/index/index' }
+    },
+    onShareTimeline() {
+      if (this.conf) return { title: `邀请你参加「${this.conf.name}」`, query: `joinNo=${this.conf.confNo}&joinName=${encodeURIComponent(this.conf.name)}` }
+      return { title: '智会 · 会务通' }
     }
   }
 }

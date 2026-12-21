@@ -475,8 +475,11 @@ async function createConf(openid, name, date) {
     assert.equal(r.ok, true)
     r = await call('uB', { action: 'deleteAgenda', id: aid })
     assert.equal(r.ok, true)
-    const mats = store.data.materials.filter((m) => m.agendaId === aid)
-    assert.equal(mats.length, 0)
+    // 删除采用「追加删除标记、读取时过滤」的 RLS 友好方式：可见资料应为 0，且存在对应删除标记
+    const vis = await call('uA', { action: 'listMaterials', confId: confA.id })
+    assert.equal(vis.ok, true)
+    assert.equal(vis.data.materials.filter((m) => m.agendaId === aid).length, 0)
+    assert.ok(store.data.materials.some((m) => m.kind === 'deletion' && m.targetId))
     const a = await call('uA', { action: 'adminData', confId: confA.id })
     assert.equal(a.data.agenda.length, 8)
   })

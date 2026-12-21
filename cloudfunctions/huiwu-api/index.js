@@ -155,12 +155,9 @@ function sessionLive(session, ts) {
   return true
 }
 
-// 把已到期的会话落库为 expired（首次发现时）
-async function settleSession(session, ts) {
+// 把已到期的会话视为 expired（纯计算，不写库）
+function settleSession(session, ts) {
   if (session && session.status === 'active' && session.expiresAt && ts >= session.expiresAt) {
-    try {
-      await db.collection(COL.SESSIONS).doc(session._id).update({ data: { status: 'expired', endedAt: session.expiresAt } })
-    } catch (e) {}
     return { ...session, status: 'expired', endedAt: session.expiresAt }
   }
   return session
@@ -222,12 +219,64 @@ async function getConf(confId) {
   }
 }
 
-// 当前用户最新的一条签到会话（任意状态）
+// ---------- 议程 / 资料的修订合并（RLS 友好：任何管理员都可以改/删别人创建的条目） ----------
+// agenda 集合里：kind 缺省或非 revision/deletion 的为原始条目；kind='revision' 为修改记录（targetId 指向原条目）；
+// kind='deletion' 为删除标记。读取时按 targetId 合并出当前状态。
+async function loadAgenda(confId) {
+  const { rows } = await getAll(COL.AGENDA, { confId })
+  const base = []
+  const revisions = []
+  const deleted = new Set()
+  for (const r of rows) {
+    if (r.kind === 'revision') revisions.push(r)
+    else if (r.kind === 'deletion') deleted.add(r.targetId)
+    else base.push(r)
+  }
+  const latestRev = new Map()
+  for (const r of revisions) {
+    const old = latestRev.get(r.targetId)
+    if (!old || (r.createdAt || 0) >= (old.createdAt || 0)) latestRev.set(r.targetId, r)
+  }
+  return base
+    .filter((a) => !deleted.has(a._id))
+    .map((a) => {
+      const rev = latestRev.get(a._id)
+      if (!rev) return a
+      const { kind, targetId, createdBy, createdAt, _id, _openid, ...fields } = rev
+      return { ...a, ...fields }
+    })
+    .sort((a, b) => ((a.day || '') + (a.startTime || '')).localeCompare((b.day || '') + (b.startTime || '')))
+}
+
+async function loadMaterials(confId) {
+  const { rows } = await getAll(COL.MATERIALS, { confId })
+  const base = []
+  const deleted = new Set()
+  for (const r of rows) {
+    if (r.kind === 'deletion') deleted.add(r.targetId)
+    else base.push(r)
+  }
+  return base.filter((m) => !deleted.has(m._id)).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+}
+
+// 当前最新的一轮签到会话（任意状态）
+// sessions 集合里存两类记录：round>0 的会话本体（含 kind 缺省）与 kind='closed' 的关闭记录。
+// 同一会议只有「最大 round 的会话」有效；它的状态 = 关闭记录存在 → closed，否则按自身 expiresAt/status 计算。
+// 这样管理员换人后重新生成/截止都只是追加自己的记录，不改别人创建的会话文档。
 async function latestSession(confId) {
   const { rows } = await getAll(COL.SESSIONS, { confId })
   if (!rows.length) return null
-  rows.sort((a, b) => (b.round || 0) - (a.round || 0) || (b.createdAt || 0) - (a.createdAt || 0))
-  return rows[0]
+  const sessions = rows.filter((r) => r.kind !== 'closed')
+  if (!sessions.length) return null
+  sessions.sort((a, b) => (b.round || 0) - (a.round || 0) || (b.createdAt || 0) - (a.createdAt || 0))
+  const cur = sessions[0]
+  // 关闭记录：round 相同（或旧式无 round 字段的整条关闭标记）中最新一条
+  const closes = rows.filter((r) => r.kind === 'closed' && (!r.round || r.round === cur.round))
+  if (closes.length) {
+    closes.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+    return { ...cur, status: 'closed', endedAt: closes[0].endedAt || closes[0].createdAt || Date.now() }
+  }
+  return cur
 }
 
 // 把会话整理成前端需要的签到状态
@@ -257,7 +306,7 @@ function sessionView(session, ts) {
 async function touchUser(openid) {
   if (!openid) return
   const { rows } = await getAll(COL.USERS, { openid })
-  if (!rows.length) {
+  if (!rows.some((r) => !r.kind)) {
     try {
       await addDoc(COL.USERS, { openid, createdAt: Date.now() })
     } catch (e) {}
@@ -268,9 +317,46 @@ async function getMember(confId, openid) {
   const { rows } = await getAll(COL.CONF, { _id: confId })
   const conf = rows[0] || null
   if (!conf) return { conf: null, role: '' }
-  const members = Array.isArray(conf.members) ? conf.members : []
-  const m = members.find((x) => x.openid === openid)
-  return { conf, role: m ? m.role : '', member: m || null }
+  // 成员关系 = 会议文档里的 members（创建时的主办者 / 主办者授予的管理员） + 每个成员自己名下的成员记录（存在 users 集合，kind=membership）
+  // 这样任何账号加入、退出都只写自己的文档，不需要修改主办者的会议文档。
+  const mres = await getAll(COL.USERS, { confId: conf._id })
+  const merged = mergeMembers(conf, mres.rows.filter((r) => r.kind === 'membership'))
+  const m = merged.find((x) => x.openid === openid) || null
+  return { conf: withMembers(conf, merged), role: m ? m.role : '', member: m }
+}
+
+// ---------- 成员合并（RLS 友好：每个账号只写自己的成员记录） ----------
+function mergeMembers(conf, rows) {
+  const map = new Map()
+  for (const m of (Array.isArray(conf.members) ? conf.members : [])) {
+    if (m && m.openid) map.set(m.openid, { openid: m.openid, role: m.role || 'participant', joinedAt: m.joinedAt || 0, grantedAt: m.updatedAt || 0 })
+  }
+  for (const r of (rows || [])) {
+    if (!r || !r.openid) continue
+    const old = map.get(r.openid)
+    // 主办者身份以会议文档为准
+    if (old && old.role === 'owner') continue
+    if (r.left) { map.delete(r.openid); continue }
+    // 主办者签发的角色（conf.members 里带 updatedAt 的授权）优先于本人加入记录；重新加入晚于授权则回到参与者
+    const granted = old && old.grantedAt && old.grantedAt >= (r.updatedAt || 0)
+    const role = granted ? old.role : (r.role === 'admin' ? 'admin' : 'participant')
+    map.set(r.openid, { openid: r.openid, role, joinedAt: r.joinedAt || (old && old.joinedAt) || 0 })
+  }
+  return Array.from(map.values())
+}
+
+function withMembers(conf, members) {
+  return { ...conf, members }
+}
+
+async function saveMembership(confId, openid, data) {
+  const rows = (await getAll(COL.USERS, { openid })).rows.filter((r) => r.kind === 'membership' && r.confId === confId)
+  const payload = { kind: 'membership', confId, openid, ...data, updatedAt: Date.now() }
+  if (rows.length) {
+    await updateDoc(COL.USERS, rows[0]._id, payload)
+    return rows[0]._id
+  }
+  return addDoc(COL.USERS, { ...payload, createdAt: Date.now() })
 }
 
 function publicConf(conf) {
@@ -284,7 +370,8 @@ function publicConf(conf) {
     intro: conf.intro || '',
     status: conf.status || 'active',
     ownerOpenid: conf.ownerOpenid || '',
-    createdAt: conf.createdAt || 0
+    createdAt: conf.createdAt || 0,
+    needAudit: !!conf.needAudit
   }
 }
 
@@ -295,7 +382,14 @@ function myRole(conf, openid) {
 }
 
 async function listMyConfs(openid) {
-  const { rows } = await getAll(COL.CONF)
+  const { rows: confRows } = await getAll(COL.CONF)
+  const memRows = (await getAll(COL.USERS, { openid })).rows.filter((r) => r.kind === 'membership')
+  const byConf = new Map()
+  for (const r of memRows) {
+    if (!byConf.has(r.confId)) byConf.set(r.confId, [])
+    byConf.get(r.confId).push(r)
+  }
+  const rows = confRows.map((c) => withMembers(c, mergeMembers(c, byConf.get(c._id) || [])))
   // 已归档的会议只让主办者看到（用于恢复）
   const mine = rows.filter((c) => {
     const r = myRole(c, openid)
@@ -307,9 +401,10 @@ async function listMyConfs(openid) {
   const out = []
   for (const c of mine) {
     const role = myRole(c, openid)
-    const sres = await getAll(COL.SIGNUPS, { confId: c._id, openid })
-    const mineSignup = sres.rows.find((s) => !DEAD_STATUS[s.status]) || null
-    out.push({ ...publicConf(c), role, mySignup: mineSignup ? { no: mineSignup.no, status: mineSignup.status, name: mineSignup.name } : null })
+    const signups = await loadSignups(c._id)
+    const mineSignup = signups.find((s) => s.openid === openid && !DEAD_STATUS[s.status]) || null
+    const pendingCount = (role === 'owner' || role === 'admin') ? signups.filter((s) => s.status === 'pending').length : 0
+    out.push({ ...publicConf(c), role, pendingCount, mySignup: mineSignup ? { no: mineSignup.no, status: mineSignup.status, name: mineSignup.name } : null })
   }
   return out
 }
@@ -353,15 +448,83 @@ async function requireMember(event, openid) {
 }
 
 // ---------- 首页 / 我的会议 ----------
+// 签到 / 审核的「事件」记录（只追加，不修改别人创建的业务文档）：
+//   kind=checkin  { signupId, confId, name, no, method, at, slot, round }
+//   kind=review   { signupId, confId, decision, by, name, no }
+// 操作人是谁，记录就记在谁的 users 名下（RLS 允许），读取时按 signupId 合并出最新状态。
+async function addEvent(openid, kind, data) {
+  const now = Date.now()
+  return addDoc(COL.USERS, { kind, openid, ...data, createdAt: now, updatedAt: now })
+}
+
+async function listEvents(confId, kind) {
+  const rows = (await getAll(COL.USERS, { confId })).rows.filter((r) => r.kind === kind)
+  return rows.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))
+}
+
+// 合并审核结果：同一 signup 以最新一条 review 记录为准（approve→signed，reject→rejected）
+function mergeReviews(signups, reviews) {
+  const by = new Map()
+  for (const r of reviews) {
+    const old = by.get(r.signupId)
+    if (!old || (r.createdAt || 0) >= (old.createdAt || 0)) by.set(r.signupId, r)
+  }
+  return signups.map((s) => {
+    const r = by.get(s._id)
+    if (!r) return s
+    if (r.decision === 'approve' && s.status === 'pending') {
+      return { ...s, status: 'signed', reviewedAt: r.createdAt || 0, reviewedBy: r.by || r.openid || '' }
+    }
+    if (r.decision === 'reject' && s.status === 'pending') {
+      return { ...s, status: 'rejected', reviewedAt: r.createdAt || 0, reviewedBy: r.by || r.openid || '' }
+    }
+    return s
+  })
+}
+
+// 合并签到：同一 signup 以最新一条 checkin 记录为准
+function mergeCheckins(signups, checkins) {
+  const by = new Map()
+  for (const c of checkins) {
+    const old = by.get(c.signupId)
+    if (!old || (c.createdAt || 0) >= (old.createdAt || 0)) by.set(c.signupId, c)
+  }
+  return signups.map((s) => {
+    const c = by.get(s._id)
+    if (!c) return s
+    if (s.status === 'signed' || s.status === 'checked') {
+      return { ...s, status: 'checked', checkinAt: c.at || s.checkinAt || '', checkinMethod: c.method || s.checkinMethod || '' }
+    }
+    return s
+  })
+}
+
+// 读取某场会议的全部报名并合并审核/签到事件（返回「当前状态」）
+async function loadSignups(confId, where) {
+  const signups = (await getAll(COL.SIGNUPS, where ? { confId, ...where } : { confId })).rows
+  const reviews = await listEvents(confId, 'review')
+  const checkins = await listEvents(confId, 'checkin')
+  return mergeCheckins(mergeReviews(signups, reviews), checkins)
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+// 云函数实例内的取号互斥：同一会议同一时刻只允许一个请求在「读最大编号 → 写入」
+const signupLocks = new Map()
+async function acquireSignupLock(confId) {
+  while (signupLocks.has(confId)) await sleep(25)
+  signupLocks.set(confId, true)
+}
+function releaseSignupLock(confId) {
+  signupLocks.delete(confId)
+}
+
 async function getHome(event, openid) {
   if (!event.confId) return ok({ conf: null, mySignup: null, stats: null, agenda: [], myRole: '', session: { status: 'none' } })
   const { conf, role } = await getMember(event.confId, openid)
   if (!conf) return fail('NOT_FOUND', '会议不存在')
   if (!role) return fail('NOT_MEMBER', '你还没有加入这场会议')
-  const ares = await getAll(COL.AGENDA, { confId: conf._id })
-  const agenda = ares.rows.sort((a, b) => (a.day + a.startTime).localeCompare(b.day + b.startTime))
-  const sres = await getAll(COL.SIGNUPS, { confId: conf._id })
-  const signups = sres.rows
+  const agenda = await loadAgenda(conf._id)
+  const signups = await loadSignups(conf._id)
   const mySignup = signups.find((s) => s.openid === openid && !DEAD_STATUS[s.status]) || null
   const ts = Date.now()
   const sess = await settleSession(await latestSession(conf._id), ts)
@@ -376,6 +539,7 @@ async function getHome(event, openid) {
       checked: signups.filter((s) => s.status === 'checked').length,
       pending: signups.filter((s) => s.status === 'pending').length
     },
+    pendingCount: signups.filter((s) => s.status === 'pending').length,
     session: sessionView(sess, ts)
   })
 }
@@ -467,6 +631,12 @@ async function deleteConf(event, openid) {
       try { await removeDoc(col, r._id) } catch (e) {}
     }
   }
+  // 事件记录（签到/审核，存在 users 集合）一并清理；别人的记录删不掉时忽略，不影响删除会议
+  for (const r of (await getAll(COL.USERS, { confId })).rows) {
+    if (r.kind === 'membership' || r.kind === 'checkin' || r.kind === 'review') {
+      try { await removeDoc(COL.USERS, r._id) } catch (e) {}
+    }
+  }
   await removeDoc(COL.CONF, confId)
   return ok({ id: confId })
 }
@@ -482,11 +652,14 @@ async function joinConf(event, openid) {
   const conf = rows[0]
   if (!conf) return fail('NOT_FOUND', '没有找到这个会议号对应的会议')
   if (conf.status === 'archived') return fail('ARCHIVED', '这场会议已归档')
-  const members = Array.isArray(conf.members) ? conf.members.slice() : []
-  if (myRole(conf, openid)) return ok({ conf: publicConf(conf), role: myRole(conf, openid), already: true })
-  members.push({ openid, role: 'participant', joinedAt: Date.now() })
-  await updateDoc(COL.CONF, conf._id, { members })
-  return ok({ conf: publicConf(conf), role: 'participant', already: false })
+  const gate = await getMember(conf._id, openid)
+  if (gate.role) return ok({ conf: publicConf(gate.conf), role: gate.role, already: true })
+  // 只写自己名下的 memberships 记录，不改主办者的会议文档
+  const ms = await saveMembership(conf._id, openid, { role: 'participant', joinedAt: Date.now(), left: false })
+  // 立刻回读确认成员关系真的落库（防止「接口说成功、实际没写进去」）
+  const check = await getMember(conf._id, openid)
+  if (!check.role) return fail('JOIN_FAILED', '加入会议失败，请稍后重试')
+  return ok({ conf: publicConf(check.conf), role: check.role, already: false, membershipId: ms })
 }
 
 async function searchConf(event, openid) {
@@ -494,7 +667,14 @@ async function searchConf(event, openid) {
   if (loginErr) return loginErr
   const kw = String(event.keyword || '').trim()
   if (!kw) return fail('BAD_PARAM', '请输入会议号或会议名称关键字')
-  const { rows } = await getAll(COL.CONF)
+  const { rows: raw } = await getAll(COL.CONF)
+  const memRows = (await getAll(COL.USERS, { openid })).rows.filter((r) => r.kind === 'membership')
+  const byConf = new Map()
+  for (const r of memRows) {
+    if (!byConf.has(r.confId)) byConf.set(r.confId, [])
+    byConf.get(r.confId).push(r)
+  }
+  const rows = raw.map((c) => withMembers(c, mergeMembers(c, byConf.get(c._id) || [])))
   const active = rows.filter((c) => c.status !== 'archived')
   let hits = active.filter((c) => c.confNo === kw)
   if (!hits.length) hits = active.filter((c) => (c.name || '').indexOf(kw) !== -1).slice(0, 20)
@@ -526,9 +706,12 @@ async function setMemberRole(event, openid) {
   const newRole = event.role === 'admin' ? 'admin' : 'participant'
   if (!target) return fail('BAD_PARAM', '缺少成员标识')
   if (target === conf.ownerOpenid) return fail('BAD_PARAM', '不能修改主办者身份')
+  const current = (conf.members || []).find((m) => m.openid === target)
+  if (!current) return fail('NOT_FOUND', '该用户不是会议成员')
+  // 角色变更由主办者写回自己的会议文档（members 是主办者创建的，RLS 允许）；
+  // 成员自己的成员记录不动，合并时以「较新的那次授权/重新加入」为准。
   const members = Array.isArray(conf.members) ? conf.members.slice() : []
   const idx = members.findIndex((m) => m.openid === target)
-  if (idx === -1) return fail('NOT_FOUND', '该用户不是会议成员')
   members[idx] = { ...members[idx], role: newRole, updatedAt: Date.now() }
   await updateDoc(COL.CONF, conf._id, { members })
   return ok({ openid: target, role: newRole })
@@ -542,8 +725,7 @@ async function leaveConf(event, openid) {
   if (!conf) return fail('NOT_FOUND', '会议不存在')
   if (role === 'owner') return fail('FORBIDDEN', '主办者不能退出自己的会议，可选择归档或删除')
   if (!role) return fail('NOT_MEMBER', '你还没有加入这场会议')
-  const members = (conf.members || []).filter((m) => m.openid !== openid)
-  await updateDoc(COL.CONF, conf._id, { members })
+  await saveMembership(conf._id, openid, { role: 'participant', left: true, joinedAt: 0 })
   return ok({ confId: conf._id })
 }
 
@@ -568,9 +750,11 @@ async function saveAgenda(event, openid) {
   }
   if (event.id) {
     // 只能改本会议的议程
-    const old = (await getAll(COL.AGENDA, { _id: event.id })).rows[0]
+    const old = (await loadAgenda(gate.conf._id)).find((a) => a._id === event.id)
     if (!old || old.confId !== gate.conf._id) return fail('NOT_FOUND', '议程不存在')
-    await updateDoc(COL.AGENDA, event.id, data)
+    // 议程归属会议而非个人：管理员可能改的是别人创建的议程。RLS 下不能直接改别人的文档，
+    // 统一把修改内容作为「修订记录」追加，读取时按 targetId 取最新修订合并（见 loadAgenda）。
+    await addDoc(COL.AGENDA, { ...data, kind: 'revision', targetId: event.id, confId: gate.conf._id, createdBy: openid, createdAt: Date.now() })
     return ok({ id: event.id })
   }
   const id = await addDoc(COL.AGENDA, { ...data, confId: gate.conf._id, createdAt: Date.now() })
@@ -581,18 +765,20 @@ async function deleteAgenda(event, openid) {
   const loginErr = requireLogin(openid)
   if (loginErr) return loginErr
   if (!event.id) return fail('BAD_PARAM', '缺少议程 ID')
-  const old = (await getAll(COL.AGENDA, { _id: event.id })).rows[0]
+  const rawOld = (await getAll(COL.AGENDA, { _id: event.id })).rows[0]
+  const old = rawOld ? (await loadAgenda(rawOld.confId)).find((a) => a._id === event.id) : null
   if (!old) return fail('NOT_FOUND', '议程不存在')
   const { conf, role } = await getMember(old.confId, openid)
   if (!conf || (role !== 'owner' && role !== 'admin')) return fail('FORBIDDEN', '只有主办者或管理员可以删除议程')
-  await removeDoc(COL.AGENDA, event.id)
+  // 删除：写一条删除标记，读取时过滤（不依赖能否删掉别人的文档）
+  await addDoc(COL.AGENDA, { kind: 'deletion', targetId: event.id, confId: old.confId, createdBy: openid, createdAt: Date.now() })
   // 该场次下的资料一并删除
-  const mats = (await getAll(COL.MATERIALS, { agendaId: event.id })).rows
+  const mats = (await loadMaterials(old.confId)).filter((m) => m.agendaId === event.id)
   for (const m of mats) {
     try {
       if (m.fileId) await cloud.deleteFile({ fileList: [m.fileId] })
     } catch (e) {}
-    try { await removeDoc(COL.MATERIALS, m._id) } catch (e) {}
+    try { await addDoc(COL.MATERIALS, { kind: 'deletion', targetId: m._id, confId: old.confId, createdBy: openid, createdAt: Date.now() }) } catch (e) {}
   }
   return ok({ id: event.id })
 }
@@ -613,41 +799,50 @@ async function signup(event, openid) {
   if (!name || name.length > 30) return fail('BAD_PARAM', '请填写姓名')
   if (!org || org.length > 60) return fail('BAD_PARAM', '请填写单位')
   if (!/^1[3-9]\d{9}$/.test(phone)) return fail('BAD_PARAM', '手机号格式不正确')
-  const all = (await getAll(COL.SIGNUPS, { confId: conf._id })).rows
+  const all = await loadSignups(conf._id)
   const existing = all.find((s) => s.openid === openid && !DEAD_STATUS[s.status])
   if (existing) return fail('ALREADY', existing.status === 'pending' ? '你的报名正在等待审核' : '你已报名，无需重复提交')
-  const used = all.filter((s) => !DEAD_STATUS[s.status]).length
-  // 编号：取历史最大编号 + 1，避免取消/拒绝后重报撞号
-  let maxNo = used
-  for (const s of all) {
-    const m = /^A(\d+)$/.exec(s.no || '')
-    if (m) maxNo = Math.max(maxNo, Number(m[1]))
-  }
   const needAudit = !!conf.needAudit
-  const data = {
-    confId: conf._id,
-    openid,
-    name,
-    org,
-    phone,
-    no: 'A' + String(maxNo + 1).padStart(4, '0'),
-    status: needAudit ? 'pending' : 'signed',
-    checkinAt: '',
-    checkinMethod: '',
-    createdAt: Date.now(),
-    reviewedAt: 0,
-    reviewedBy: ''
+  // 编号：取历史最大编号 + 1，避免取消/拒绝后重报撞号。
+  // 同一云函数实例内对同一会议串行取号，降低并发撞号概率（多实例极端并发仍需数据库唯一约束兜底）。
+  await acquireSignupLock(conf._id)
+  let id
+  let no
+  try {
+    const fresh = await loadSignups(conf._id)
+    let maxNo = fresh.filter((s) => !DEAD_STATUS[s.status]).length
+    for (const s of fresh) {
+      const m = /^A(\d+)$/.exec(s.no || '')
+      if (m) maxNo = Math.max(maxNo, Number(m[1]))
+    }
+    no = 'A' + String(maxNo + 1).padStart(4, '0')
+    const data = {
+      confId: conf._id,
+      openid,
+      name,
+      org,
+      phone,
+      no,
+      status: needAudit ? 'pending' : 'signed',
+      checkinAt: '',
+      checkinMethod: '',
+      createdAt: Date.now(),
+      reviewedAt: 0,
+      reviewedBy: ''
+    }
+    id = await addDoc(COL.SIGNUPS, data)
+  } finally {
+    releaseSignupLock(conf._id)
   }
-  const id = await addDoc(COL.SIGNUPS, data)
-  return ok({ id, no: data.no, status: data.status, needAudit })
+  return ok({ id, no, status: needAudit ? 'pending' : 'signed', needAudit })
 }
 
 async function mySignup(event, openid) {
   const loginErr = requireLogin(openid)
   if (loginErr) return loginErr
   if (!event.confId) return ok({ signup: null })
-  const { rows } = await getAll(COL.SIGNUPS, { confId: event.confId, openid })
-  const signup = rows.find((s) => !DEAD_STATUS[s.status]) || null
+  const rows = await loadSignups(event.confId)
+  const signup = rows.find((s) => s.openid === openid && !DEAD_STATUS[s.status]) || null
   return ok({ signup })
 }
 
@@ -658,8 +853,8 @@ async function passInfo(event, openid) {
   if (!event.confId) return ok({ pass: null })
   const conf = await getConf(event.confId)
   if (!conf) return ok({ pass: null })
-  const { rows } = await getAll(COL.SIGNUPS, { confId: event.confId, openid })
-  const signup = rows.find((s) => s.status === 'signed' || s.status === 'checked')
+  const rows = await loadSignups(event.confId)
+  const signup = rows.find((s) => s.openid === openid && (s.status === 'signed' || s.status === 'checked'))
   if (!signup) return ok({ pass: null })
   const token = crypto.createHmac('sha256', signCodeSecret()).update(`PASS|${signup._id}|${signup.no}`).digest('hex').slice(0, 10).toUpperCase()
   return ok({
@@ -688,13 +883,17 @@ async function reviewSignup(event, openid) {
   if (!id || !decision) return fail('BAD_PARAM', '缺少报名记录或审核结果')
   const target = (await getAll(COL.SIGNUPS, { _id: id })).rows[0]
   if (!target || target.confId !== gate.conf._id) return fail('NOT_FOUND', '报名记录不存在')
-  if (target.status !== 'pending') return fail('ALREADY_REVIEWED', '这条报名已经处理过了')
+  // 以「合并事件后的当前状态」判断是否已处理，避免重复审核
+  const current = (await loadSignups(gate.conf._id)).find((s) => s._id === id)
+  if (!current || current.status !== 'pending') return fail('ALREADY_REVIEWED', '这条报名已经处理过了')
   const now = Date.now()
   const newStatus = decision === 'approve' ? 'signed' : 'rejected'
-  const updated = await withRetry(() => db.collection(COL.SIGNUPS).where({ _id: id, status: 'pending' }).update({
-    data: { status: newStatus, reviewedAt: now, reviewedBy: openid }
-  }))
-  if (!updated.stats.updated) return fail('ALREADY_REVIEWED', '这条报名已经处理过了')
+  // 审核人（主办者/管理员）通常不是报名记录的创建者：不改别人的文档，追加一条审核事件（记在审核人自己名下）
+  await addEvent(openid, 'review', { signupId: id, confId: gate.conf._id, decision, by: openid, name: target.name, no: target.no })
+  // 如果报名记录恰好是审核人自己创建的（历史数据），顺手直接更新原字段
+  if (target._openid === openid) {
+    try { await updateDoc(COL.SIGNUPS, id, { status: newStatus, reviewedAt: now, reviewedBy: openid }) } catch (e) {}
+  }
   return ok({ id, status: newStatus, name: target.name, no: target.no })
 }
 
@@ -726,9 +925,12 @@ async function startCode(event, openid) {
     if (!Number.isFinite(expiresAt)) return fail('BAD_PARAM', '截止时间格式不正确')
     if (expiresAt <= ts + 2000) return fail('BAD_PARAM', '截止时间需晚于当前时间')
   }
-  // 结束此前的活动会话，保证同一会议只有一个有效码
+  // 新一轮会话直接追加；自己创建的旧会话顺手落库为 closed（保持数据整洁），别人创建的旧会话不改，
+  // 统一由「只认最大 round」规则决定其失效（见 latestSession）。
   const prev = (await getAll(COL.SESSIONS, { confId: conf._id, status: 'active' })).rows
   for (const p of prev) {
+    if (p.kind === 'closed') continue
+    if (p._openid && p._openid !== openid) continue
     try { await updateDoc(COL.SESSIONS, p._id, { status: 'closed', endedAt: ts }) } catch (e) {}
   }
   const round = (await getAll(COL.SESSIONS, { confId: conf._id })).rows.reduce((m, s) => Math.max(m, s.round || 0), 0) + 1
@@ -751,9 +953,11 @@ async function stopCode(event, openid) {
   const gate = await requireManager(event, openid)
   if (gate.err) return gate.err
   const ts = Date.now()
-  const active = (await getAll(COL.SESSIONS, { confId: gate.conf._id, status: 'active' })).rows
-  for (const s of active) {
-    await updateDoc(COL.SESSIONS, s._id, { status: 'closed', endedAt: ts })
+  // 截止：给当前最新一轮追加一条「关闭」记录，不改会话本体（任何管理员都能截止别人生成的码）。
+  // 读取时最新一轮若存在关闭记录即视为 closed，见 latestSession。
+  const cur = await latestSession(gate.conf._id)
+  if (cur) {
+    await addDoc(COL.SESSIONS, { kind: 'closed', confId: gate.conf._id, round: cur.round || 0, endedAt: ts, closedBy: openid, createdAt: ts })
   }
   const latest = await latestSession(gate.conf._id)
   return ok(sessionView(latest, ts))
@@ -780,7 +984,7 @@ async function checkin(event, openid) {
   const { conf, role } = await getMember(event.confId, openid)
   if (!conf) return fail('NOT_FOUND', '会议不存在')
   if (!role) return fail('NOT_MEMBER', '你还没有加入这场会议')
-  const list = (await getAll(COL.SIGNUPS, { confId: conf._id, openid })).rows
+  const list = (await loadSignups(conf._id)).filter((s) => s.openid === openid)
   const signup = list.find((s) => s.status === 'signed' || s.status === 'checked')
   if (!signup) {
     const pending = list.find((s) => s.status === 'pending')
@@ -829,16 +1033,16 @@ async function checkin(event, openid) {
     return fail('OUT_OF_TIME', `当前不在会议签到时间（会议日期 ${conf.date}）`)
   }
 
-  const updated = await withRetry(() => db.collection(COL.SIGNUPS)
-    .where({ _id: signup._id, status: 'signed' })
-    .update({ data: { status: 'checked', checkinAt: `${now.date} ${now.hm}`, checkinMethod: method } }))
-  if (updated.stats.updated === 0) return fail('ALREADY_CHECKED', '你已完成签到，无需重复操作')
-  await addDoc(COL.CHECKINS, {
-    signupId: signup._id, confId: conf._id, openid, name: signup.name, no: signup.no,
-    method, at: `${now.date} ${now.hm}`, createdAt: ts, slot: codeInfo ? codeInfo.slot : null,
-    round: sess.round
-  })
-  return ok({ at: `${now.date} ${now.hm}`, method })
+  // 签到是本人操作，但记录统一写成事件（记在本人名下），不改原报名文档，读取时合并出 checked 状态。
+  // 幂等：写入前再查一次当前状态，已签到则拒绝。
+  const again = (await loadSignups(conf._id)).find((s) => s._id === signup._id)
+  if (!again || again.status === 'checked') return fail('ALREADY_CHECKED', '你已完成签到，无需重复操作')
+  const at = `${now.date} ${now.hm}`
+  await addEvent(openid, 'checkin', { signupId: signup._id, confId: conf._id, name: signup.name, no: signup.no, method, at, slot: codeInfo ? codeInfo.slot : null, round: sess.round })
+  try {
+    await addDoc(COL.CHECKINS, { signupId: signup._id, confId: conf._id, openid, name: signup.name, no: signup.no, method, at, createdAt: ts, slot: codeInfo ? codeInfo.slot : null, round: sess.round })
+  } catch (e) {}
+  return ok({ at, method })
 }
 
 // 工作人员扫参会者参会证二维码：载荷 "P|signupId|token"
@@ -848,7 +1052,8 @@ async function staffCheckin(event, openid) {
   const payload = String(event.payload || '')
   if (!payload.startsWith('P|')) return fail('BAD_PASS', '不是有效的参会证二维码')
   const [, signupId, token] = payload.split('|')
-  const signup = (await getAll(COL.SIGNUPS, { _id: signupId })).rows[0]
+  const raw = (await getAll(COL.SIGNUPS, { _id: signupId })).rows[0]
+  const signup = raw ? (await loadSignups(raw.confId)).find((s) => s._id === signupId) : null
   if (!signup) return fail('BAD_PASS', '参会证不存在')
   // 必须是该会议的主办者/管理员
   const { conf, role } = await getMember(signup.confId, openid)
@@ -862,12 +1067,15 @@ async function staffCheckin(event, openid) {
   const now = cnNow(ts)
   const sess = await settleSession(await latestSession(conf._id), ts)
   if (!sessionLive(sess, ts)) return fail('CODE_CLOSED', '签到已截止')
-  const updated = await withRetry(() => db.collection(COL.SIGNUPS).where({ _id: signupId, status: 'signed' }).update({
-    data: { status: 'checked', checkinAt: `${now.date} ${now.hm}`, checkinMethod: 'staff' }
-  }))
-  if (updated.stats.updated === 0) return fail('ALREADY_CHECKED', `${signup.name} 已完成签到`)
-  await addDoc(COL.CHECKINS, { signupId, confId: signup.confId, openid: signup.openid, name: signup.name, no: signup.no, method: 'staff', at: `${now.date} ${now.hm}`, createdAt: ts, round: sess.round })
-  return ok({ name: signup.name, org: signup.org, no: signup.no, at: `${now.date} ${now.hm}` })
+  // 工作人员核验：不改参会者的报名文档，追加一条 staff 签到事件（记在工作人员名下）
+  const at = `${now.date} ${now.hm}`
+  const latestState = (await loadSignups(signup.confId)).find((s) => s._id === signupId)
+  if (!latestState || latestState.status === 'checked') return fail('ALREADY_CHECKED', `${signup.name} 已完成签到`)
+  await addEvent(openid, 'checkin', { signupId, confId: signup.confId, name: signup.name, no: signup.no, method: 'staff', at, round: sess.round })
+  try {
+    await addDoc(COL.CHECKINS, { signupId, confId: signup.confId, openid: signup.openid, name: signup.name, no: signup.no, method: 'staff', at, createdAt: ts, round: sess.round })
+  } catch (e) {}
+  return ok({ name: signup.name, org: signup.org, no: signup.no, at })
 }
 
 // 工作人员手动补签：按编号 / 姓名 / 手机号，仅限本会议已通过审核的报名
@@ -876,7 +1084,7 @@ async function staffManualCheckin(event, openid) {
   if (gate.err) return gate.err
   const kw = String(event.keyword || '').trim()
   if (!kw) return fail('BAD_PARAM', '请输入编号、姓名或手机号')
-  const list = (await getAll(COL.SIGNUPS, { confId: gate.conf._id })).rows
+  const list = await loadSignups(gate.conf._id)
   const hits = list.filter((s) => !DEAD_STATUS[s.status] && s.status !== 'pending' && (s.no.toLowerCase() === kw.toLowerCase() || s.name === kw || s.phone === kw))
   if (hits.length === 0) {
     const pendingHit = list.find((s) => s.status === 'pending' && (s.no.toLowerCase() === kw.toLowerCase() || s.name === kw || s.phone === kw))
@@ -890,9 +1098,13 @@ async function staffManualCheckin(event, openid) {
   const sess = await settleSession(await latestSession(gate.conf._id), ts)
   if (!sessionLive(sess, ts)) return fail('CODE_CLOSED', '签到已截止')
   const now = cnNow(ts)
-  await updateDoc(COL.SIGNUPS, s._id, { status: 'checked', checkinAt: `${now.date} ${now.hm}`, checkinMethod: 'manual' })
-  await addDoc(COL.CHECKINS, { signupId: s._id, confId: gate.conf._id, openid: s.openid, name: s.name, no: s.no, method: 'manual', at: `${now.date} ${now.hm}`, createdAt: ts, round: sess.round })
-  return ok({ name: s.name, org: s.org, no: s.no, at: `${now.date} ${now.hm}` })
+  // 补签：追加一条 staff 签到事件（记在工作人员名下），不改参会者本人的报名文档
+  const at = `${now.date} ${now.hm}`
+  await addEvent(openid, 'checkin', { signupId: s._id, confId: gate.conf._id, name: s.name, no: s.no, method: 'manualStaff', at, round: sess.round })
+  try {
+    await addDoc(COL.CHECKINS, { signupId: s._id, confId: gate.conf._id, openid: s.openid, name: s.name, no: s.no, method: 'manual', at, createdAt: ts, round: sess.round })
+  } catch (e) {}
+  return ok({ name: s.name, org: s.org, no: s.no, at })
 }
 
 // ---------- 管理端数据 ----------
@@ -901,9 +1113,9 @@ async function adminData(event, openid) {
   if (gate.err) return gate.err
   const { conf, role } = gate
   const ts = Date.now()
-  const agenda = (await getAll(COL.AGENDA, { confId: conf._id })).rows.sort((a, b) => (a.day + a.startTime).localeCompare(b.day + b.startTime))
-  const signups = (await getAll(COL.SIGNUPS, { confId: conf._id })).rows.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
-  const materials = (await getAll(COL.MATERIALS, { confId: conf._id })).rows.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+  const agenda = await loadAgenda(conf._id)
+  const signups = (await loadSignups(conf._id)).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+  const materials = await loadMaterials(conf._id)
   const sess = await settleSession(await latestSession(conf._id), ts)
   const now = cnNow(ts)
   return ok({
@@ -927,7 +1139,7 @@ async function saveMaterial(event, openid) {
   if (!f.name) return fail('BAD_PARAM', '请填写资料名称')
   if (!f.fileId && !f.link) return fail('BAD_PARAM', '请上传文件或填写链接')
   if (f.agendaId) {
-    const a = (await getAll(COL.AGENDA, { _id: f.agendaId })).rows[0]
+    const a = (await loadAgenda(gate.conf._id)).find((x) => x._id === f.agendaId)
     if (!a || a.confId !== gate.conf._id) return fail('BAD_PARAM', '所属议程不属于本场会议')
   }
   const data = {
@@ -947,16 +1159,17 @@ async function deleteMaterial(event, openid) {
   const loginErr = requireLogin(openid)
   if (loginErr) return loginErr
   if (!event.id) return fail('BAD_PARAM', '缺少资料 ID')
-  const mat = (await getAll(COL.MATERIALS, { _id: event.id })).rows[0]
-  if (!mat) return fail('NOT_FOUND', '资料不存在')
-  const { conf, role } = await getMember(mat.confId, openid)
+  const rawMat = (await getAll(COL.MATERIALS, { _id: event.id })).rows[0]
+  if (!rawMat) return fail('NOT_FOUND', '资料不存在')
+  const { conf, role } = await getMember(rawMat.confId, openid)
   if (!conf || (role !== 'owner' && role !== 'admin')) return fail('FORBIDDEN', '只有主办者或管理员可以删除资料')
-  if (mat.fileId) {
+  // 不依赖能否删掉别人的文档：追加删除标记，读取时过滤（见 loadMaterials）
+  await addDoc(COL.MATERIALS, { kind: 'deletion', targetId: event.id, confId: rawMat.confId, createdBy: openid, createdAt: Date.now() })
+  if (rawMat.fileId) {
     try {
-      await cloud.deleteFile({ fileList: [mat.fileId] })
+      await cloud.deleteFile({ fileList: [rawMat.fileId] })
     } catch (e) {}
   }
-  await removeDoc(COL.MATERIALS, event.id)
   return ok({ id: event.id })
 }
 
@@ -964,7 +1177,7 @@ async function deleteMaterial(event, openid) {
 async function listMaterials(event, openid) {
   const gate = await requireMember(event, openid)
   if (gate.err) return gate.err
-  const materials = (await getAll(COL.MATERIALS, { confId: gate.conf._id })).rows.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+  const materials = await loadMaterials(gate.conf._id)
   const fileIds = materials.filter((m) => m.fileId).map((m) => m.fileId)
   let urlMap = {}
   if (fileIds.length) {
@@ -1006,7 +1219,7 @@ async function seed(event, openid) {
       if (!conf) return fail('NO_CONF', '请先创建或加入一场会议')
     }
   }
-  const existing = (await getAll(COL.AGENDA, { confId: conf._id })).rows
+  const existing = await loadAgenda(conf._id)
   if (existing.length) return ok({ skipped: true, msg: '本场会议已有议程，未重复生成', confId: conf._id, agendaCount: existing.length })
   const d = conf.date || cnNow().date
   const agenda = [

@@ -8,7 +8,7 @@
         <view class="brand row">
           <text class="brand-name">智会 · 会务通</text>
         </view>
-        <view class="admin-entry" @tap="goAdmin">管理端</view>
+        <view class="admin-entry" v-if="hasManaged" @tap="goAdmin">管理端</view>
       </view>
       <view class="hero-eyebrow">我的会议</view>
       <view class="hero-title">创建、加入、管理你的会议</view>
@@ -78,7 +78,10 @@
         <view class="conf-card" v-for="c in created" :key="c._id" @tap="enter(c)">
           <view class="row between">
             <view class="conf-name ellipsis2">{{ c.name }}</view>
-            <view class="role-tag role-owner">主办者</view>
+            <view class="row role-tags">
+              <view v-if="c.pendingCount" class="pending-badge">{{ c.pendingCount }} 条待审核</view>
+              <view class="role-tag role-owner">主办者</view>
+            </view>
           </view>
           <view class="conf-meta">{{ dateLabel(c.date) }} · {{ c.venue }}</view>
           <view class="row between mt16">
@@ -98,7 +101,10 @@
         <view class="conf-card" v-for="c in managed" :key="c._id" @tap="enter(c)">
           <view class="row between">
             <view class="conf-name ellipsis2">{{ c.name }}</view>
-            <view class="role-tag role-admin">管理员</view>
+            <view class="row role-tags">
+              <view v-if="c.pendingCount" class="pending-badge">{{ c.pendingCount }} 条待审核</view>
+              <view class="role-tag role-admin">管理员</view>
+            </view>
           </view>
           <view class="conf-meta">{{ dateLabel(c.date) }} · {{ c.venue }}</view>
           <view class="row between mt16">
@@ -167,7 +173,7 @@
               <view class="muted mt8">会议号 {{ c.confNo }} · 主办 {{ c.organizer || '—' }}</view>
             </view>
             <view v-if="c.joined" class="mini-btn" @tap="enter(c)">已加入 · 进入</view>
-            <view v-else class="mini-btn primary" @tap="joinConf(c)">加入会议</view>
+            <view v-else class="mini-btn primary" :class="{ 'is-busy': joining }" @tap="joinConf(c)">{{ joining ? '加入中…' : '加入会议' }}</view>
           </view>
         </view>
         <view class="sheet-close" @tap="joinShow = false">关闭</view>
@@ -197,7 +203,10 @@ export default {
       joinKeyword: '',
       joinMsg: '',
       joinHits: [],
-      busy: false
+      busy: false,
+      joining: false,
+      pendingJoinNo: '',
+      pendingJoinName: ''
     }
   },
   computed: {
@@ -205,10 +214,27 @@ export default {
     archived() { return this.list.filter((c) => c.status === 'archived') },
     created() { return this.activeList.filter((c) => c.role === 'owner') },
     managed() { return this.activeList.filter((c) => c.role === 'admin') },
-    joined() { return this.activeList.filter((c) => c.role === 'participant') }
+    joined() { return this.activeList.filter((c) => c.role === 'participant') },
+    hasManaged() { return this.created.length > 0 || this.managed.length > 0 }
+  },
+  onLoad(options) {
+    // 从好友分享的卡片进入：自动打开「加入会议」并预填会议号
+    const o = options || {}
+    if (o.joinNo) {
+      this.pendingJoinNo = String(o.joinNo)
+      this.pendingJoinName = o.joinName ? decodeURIComponent(o.joinName) : ''
+    }
   },
   onShow() {
-    this.load()
+    this.load().then(() => {
+      if (this.pendingJoinNo) {
+        const no = this.pendingJoinNo
+        this.pendingJoinNo = ''
+        this.openJoin()
+        this.joinKeyword = no
+        this.joinMsg = this.pendingJoinName ? `好友邀请你参加「${this.pendingJoinName}」，点击搜索查看会议` : ''
+      }
+    })
   },
   onPullDownRefresh() {
     this.load().then(() => {
@@ -329,7 +355,10 @@ export default {
       this.joinMsg = this.joinHits.length ? '' : '没有找到匹配的会议，请检查会议号或名称'
     },
     async joinConf(c) {
+      if (this.joining) return
+      this.joining = true
       const res = await api('joinConf', { confNo: c.confNo })
+      this.joining = false
       if (!res.ok) {
         toast(res.msg || '加入失败')
         return
@@ -345,6 +374,19 @@ export default {
       // #ifdef MP-WEIXIN
       wx.navigateTo({ url: '/pages/admin/admin' })
       // #endif
+    },
+    // 转发会议：卡片带会议名，好友点开直接进入「加入会议」
+    onShareAppMessage(res) {
+      const confId = getCurrentConfId()
+      const c = this.list.find((x) => x._id === confId) || this.created[0] || this.managed[0] || this.joined[0]
+      if (c) {
+        return { title: `邀请你参加「${c.name}」`, path: `/pages/index/index?joinNo=${c.confNo}&joinName=${encodeURIComponent(c.name)}` }
+      }
+      return { title: '智会 · 会务通 — 学术会议会务服务', path: '/pages/index/index' }
+    },
+    onShareTimeline() {
+      const c = this.created[0] || this.managed[0] || this.joined[0]
+      return { title: c ? `邀请你参加「${c.name}」` : '智会 · 会务通', query: c ? `joinNo=${c.confNo}` : '' }
     }
   }
 }
@@ -387,6 +429,8 @@ export default {
 .conf-no { font-size: 24rpx; color: var(--ink-3); }
 .conf-no-num { font-size: 30rpx; font-weight: 700; color: var(--ink); letter-spacing: 3rpx; font-variant-numeric: tabular-nums; margin-left: 6rpx; }
 .role-tag { font-size: 22rpx; padding: 4rpx 16rpx; border-radius: 999rpx; flex-shrink: 0; }
+.role-tags { flex-shrink: 0; }
+.pending-badge { font-size: 21rpx; padding: 4rpx 14rpx; border-radius: 999rpx; background: var(--red-soft); color: var(--red); font-weight: 600; margin-right: 8rpx; flex-shrink: 0; }
 .role-owner { background: var(--gold-soft); color: #A4762A; }
 .role-admin { background: #E7E9F5; color: #4B4FA6; }
 .role-part { background: var(--blue-soft); color: var(--blue-ink); }
@@ -400,6 +444,7 @@ export default {
 .mini-btn { font-size: 24rpx; padding: 10rpx 22rpx; border-radius: 12rpx; background: var(--blue-soft); color: var(--blue-ink); margin-left: 12rpx; flex-shrink: 0; }
 .mini-btn.primary { background: var(--blue); color: #FFFFFF; }
 .mini-btn.danger { background: var(--red-soft); color: var(--red); }
+.mini-btn.is-busy { opacity: 0.6; }
 
 .join-hit { display: flex; align-items: center; padding: 22rpx 0; border-bottom: 2rpx solid var(--line); }
 .join-hit:last-child { border-bottom: none; }

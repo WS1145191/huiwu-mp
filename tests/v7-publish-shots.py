@@ -18,6 +18,11 @@ NAMES = [
     "v7-index-create-sheet.png", "v7-index-join-sheet.png", "v7-checkin-wait.png", "v7-checkin-wait-scan.png", "v7-signup-form.png",
     "v7-content-index-long.png", "v7-content-home-long.png", "v7-content-home-long-intro.png", "v7-content-agenda.png", "v7-content-agenda-bottom.png", "v7-content-material.png",
     "v7-check-checkin-busy.png", "v7-check-signup-filled.png", "v7-check-signup-submitting.png", "v7-check-join-hit.png", "v7-check-join-none.png", "v7-check-admin-agenda-form.png",
+    # v8：发布副本里的副本会先被 v7-publish 脚本处理，这里 v8 从本地原图复制
+    "v8-index.png", "v8-home.png", "v8-agenda.png", "v8-material.png", "v8-checkin.png", "v8-pass.png", "v8-signup.png",
+    "v8-admin.png", "v8-admin-signups.png", "v8-admin-board.png", "v8-admin-agenda.png", "v8-admin-material.png", "v8-admin-members.png", "v8-admin-conf.png",
+    "v8-index-create-sheet.png", "v8-index-join-sheet.png", "v8-checkin-wait.png", "v8-checkin-wait-scan.png", "v8-signup-form.png",
+    "v8-check-index-pending-badge.png", "v8-check-index-share-enter.png", "v8-check-admin-badge.png", "v8-check-home-bottom-dedup.png",
 ]
 # 需要遮挡的图（含二维码或手机号），以及对应区域
 MASK_QR = {
@@ -25,11 +30,15 @@ MASK_QR = {
     "v7-admin.png": (42, 197, 187, 342),
     "v7-admin-board.png": (45, 168, 184, 307),
     "v7-pass.png": (115, 137, 205, 226),
+    "v8-admin.png": (22, 196, 188, 371),
+    "v8-admin-board.png": (44, 168, 184, 308),
+    "v8-pass.png": (115, 137, 205, 227),
     "v7-overview.png": None,   # 对照图里 v6/v7 各有一张码，逐块处理
 }
-# v7 截图为 231x495，坐标相对 v6(231x497) 微调后现场用检测框给出
+# v8 截图为 231x497；名单截图里「单位 · 手机号」整行
 PHONE = {
     "v7-admin-signups.png": ((60, 423, 112, 437), "138****8341"),
+    "v8-admin-signups.png": ((40, 454, 108, 462), "138****8341"),
 }
 
 
@@ -56,7 +65,7 @@ def main():
             continue
         p = DST / n
         im = Image.open(p).convert("RGB")
-        if im.size != (231, 495):
+        if im.size not in ((231, 495), (231, 497)):
             print("skip size", n, im.size)
             continue
         mask_rect(im, box)
@@ -65,13 +74,13 @@ def main():
     for n, (box, text) in PHONE.items():
         p = DST / n
         im = Image.open(p).convert("RGB")
-        if im.size != (231, 495):
+        if im.size not in ((231, 495), (231, 497)):
             print("skip size", n, im.size)
             continue
         d = ImageDraw.Draw(im)
         d.rectangle(box, fill=(255, 255, 255))
         f = ImageFont.truetype("C:/Windows/Fonts/arial.ttf", 8)
-        d.text((box[0], box[1] + 4), text, font=f, fill=(124, 134, 152))
+        d.text((box[0], box[1] + 1), text, font=f, fill=(124, 134, 152))
         im.save(p)
         print("masked phone", n)
     # 对照总览图：四块里的二维码区域（v6/v7 的管理端码、v6/v7 的参会证码）按总览图中的实际像素位置遮挡

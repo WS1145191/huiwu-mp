@@ -26,15 +26,15 @@
             <view class="head-btn" @tap="openSwitch">切换会议</view>
           </view>
         </view>
-        <!-- 原生横向 scroll-view：标签多于屏宽时可以手指左右滑动，成员 / 会议设置不会再被截断 -->
-        <scroll-view scroll-x class="tabs" :show-scrollbar="false">
+        <!-- v8：六个标签改为两行三列全部露出，不再靠横滑，成员 / 会议设置一眼可见 -->
+        <view class="tabs">
           <view class="tab" :class="{ active: tab === 'board' }" @tap="tab = 'board'">签到码与大屏</view>
-          <view class="tab" :class="{ active: tab === 'signups' }" @tap="tab = 'signups'">报名与签到<text v-if="pendingCount" class="tab-dot">{{ pendingCount }}</text></view>
+          <view class="tab" :class="{ active: tab === 'signups' }" @tap="tab = 'signups'">报名与签到<text v-if="pendingBadge" class="tab-dot">{{ pendingBadge }}</text></view>
           <view class="tab" :class="{ active: tab === 'agenda' }" @tap="tab = 'agenda'">议程</view>
           <view class="tab" :class="{ active: tab === 'material' }" @tap="tab = 'material'">资料</view>
           <view class="tab" :class="{ active: tab === 'members' }" @tap="tab = 'members'">成员</view>
           <view class="tab" :class="{ active: tab === 'conf' }" @tap="tab = 'conf'">会议设置</view>
-        </scroll-view>
+        </view>
       </view>
 
       <view v-if="loading" class="empty">
@@ -476,6 +476,7 @@ export default {
       keepOn: false,
       zoomMode: false,
       switchShow: false,
+      pendingBadge: 0,
       codeFormShow: false,
       codeForm: { refreshSeconds: 60, customRefresh: '', mode: 'manual', expireDate: '', expireTime: '' },
       presets: REFRESH_PRESETS
@@ -618,6 +619,14 @@ export default {
       await this.loadAdminData(false)
       this.loading = false
       if (this.conf) this.startTimer()
+      // v8：顶部标签上的待审核角标（进页面时从 listMine 取一次，不参与 3 秒轮询）
+      if (this.conf) {
+        const mine = await api('listMine')
+        if (mine.ok) {
+          const cur = (mine.data.list || []).find((c) => c._id === this.conf._id)
+          this.pendingBadge = cur ? (cur.pendingCount || 0) : 0
+        }
+      }
     },
     async loadAdminData(silent) {
       const confId = getCurrentConfId()
@@ -812,6 +821,7 @@ export default {
       }
       okToast(`已通过 ${s.name}`)
       this.loadAdminData(true)
+      this.pendingBadge = Math.max(0, this.pendingBadge - 1)
     },
     async rejectSignup(s) {
       const yes = await confirmModal('拒绝报名', `确定拒绝「${s.name}」的报名申请吗？拒绝后对方可以重新提交报名。`)
@@ -824,6 +834,7 @@ export default {
       }
       okToast('已拒绝')
       this.loadAdminData(true)
+      this.pendingBadge = Math.max(0, this.pendingBadge - 1)
     },
     // ---------- 补签 / 扫参会证 ----------
     async manualCheckin() {
@@ -1112,10 +1123,10 @@ export default {
 .head-no { font-size: 23rpx; color: rgba(18, 50, 88, 0.82); }
 .head-no-num { font-size: 28rpx; font-weight: 700; letter-spacing: 3rpx; color: #123258; margin-left: 6rpx; font-variant-numeric: tabular-nums; }
 .head-btn { font-size: 22rpx; padding: 8rpx 20rpx; border-radius: 999rpx; color: #184E96; background: rgba(255, 255, 255, 0.66); border: 2rpx solid rgba(42, 114, 206, 0.22); margin-left: 12rpx; }
-.tabs { width: 100%; margin-top: 20rpx; white-space: nowrap; }
-.tab { position: relative; display: inline-block; padding: 12rpx 22rpx; font-size: 26rpx; border-radius: 999rpx; margin-right: 12rpx; color: #184E96; background: rgba(255, 255, 255, 0.50); }
+.tabs { width: 100%; margin-top: 20rpx; display: flex; flex-wrap: wrap; justify-content: space-between; }
+.tab { position: relative; width: 32%; height: 64rpx; line-height: 64rpx; text-align: center; font-size: 25rpx; border-radius: 999rpx; margin-bottom: 12rpx; color: #184E96; background: rgba(255, 255, 255, 0.50); white-space: nowrap; overflow: hidden; }
 .tab.active { background: #2A72CE; color: #FFFFFF; font-weight: 600; box-shadow: 0 4rpx 12rpx rgba(42, 114, 206, 0.28); }
-.tab-dot { display: inline-block; min-width: 32rpx; height: 32rpx; line-height: 32rpx; text-align: center; border-radius: 999rpx; background: #E2B45F; color: #123258; font-size: 20rpx; font-weight: 700; margin-left: 8rpx; padding: 0 6rpx; }
+.tab-dot { display: inline-block; min-width: 30rpx; height: 30rpx; line-height: 30rpx; text-align: center; border-radius: 999rpx; background: #E2B45F; color: #123258; font-size: 19rpx; font-weight: 700; margin-left: 6rpx; padding: 0 5rpx; vertical-align: middle; }
 
 .code-card { text-align: center; }
 .code-wrap { display: flex; justify-content: center; padding: 16rpx 0 8rpx; }

@@ -237,6 +237,13 @@ huiwu-mp/
 - **第 3 步 功能反馈（逻辑不动）**：`checkin.vue` 口令提交按钮 busy 时显示「提交中…」并加 `btn-disabled`；占位文案改「输入 6 位数字口令」，避免 6 位口令提示被输入框截断。`signup.vue` 成功页主按钮由 `btn-gold` 改 `btn-primary`（中亮蓝）。其余主流程经走查：`api()` 永远 resolve、`loading` 不会卡死；报名表单未填完按钮置灰且点击有 toast、提交中显示「提交中…」、失败保留已填内容；加入会议搜索有「正在搜索…」与无结果文案；参会证刷新有 toast；首页加载失败显示错误与前往入口。
 - **第 4/5 步 验收**：重建 `EXITCODE=0`，云函数产物哈希与源码一致（云函数未改）；清缓存后 `cli.bat auto --auto-port 9421`；`v7-shots.cjs` 截八页与报名/管理端名单共 10 张；`v7-states.cjs` 补截弹层 / 各管理 tab / 投屏 / 等待签到 / 报名表单；`v7-content.cjs` 在模拟器运行时内存注入 39 字会议名、长地点、135 字简介、5 个议程环节、3 份不同格式资料做真实内容压测（未写云端），长标题自动换行、角色标签与按钮未被挤走；`v7-check.cjs` 验证口令提交中、真实搜索命中与无结果、报名禁用/可提交/提交中文案、管理端添加议程弹层（只打开不保存）。`v7-sheet.py` 生成 `v7-overview.png`（v6 原版与 v7 改后四屏并排）与 `v7-content-overview.png`（长内容实拍）。
 - **第 6 步 收尾**：未引入外部插画或图片资产（小程序包体与风格协调成本高，本轮跳过）；发布副本 `huiwu-mp` 的截图经 `v7-publish-shots.py` 遮挡管理端 / 投屏 / 参会证二维码与名单手机号后再提交；本地 `tests` 原图保持不动。本地回归 33 passed, 0 failed。
+### v8 跨账号修复与建议落地（2026-12-21 18:40 前后，当前源码、产物与云端状态）
+
+- **触发器**：用户在体验版用另一微信号加入会议后，首页提示「你还不是这场会议的成员」。云函数回读哈希与本地一致，确认不是旧部署。
+- **根因**：模拟器账号与云端测试账号同属一个测试 openid，跨账号路径从未真实验证。该环境集合权限为「读取全部数据，修改本人数据[READONLY]」，CBF 云函数以请求用户身份访问数据库：旧 `joinConf` 往主办者创建的 `conferences.members` push 并写回，更新 0 行仍返回成功 → 前端跳首页，但 `getMember` 找不到该成员。
+- **方案**：不改集合权限，改为「谁操作写谁的文档、读取时合并」。`users` 集合新增 `kind=membership/review/checkin` 事件；`agenda/materials` 增加 `revision/deletion` 标记；`checkin_sessions` 以最大 round 为准并允许 `kind=closed` 关闭记录；`joinConf` 写入后回读校验，失败返回 `JOIN_FAILED`；`saveAgenda/deleteAgenda/deleteMaterial/reviewSignup/staffCheckin/staffManualCheckin/stopCode` 均改为事件式。报名编号加实例内互斥锁。
+- **建议落地**：`--ink-3` 调深为 `#64748B`；管理端 6 个标签两行三列；首页 hero 去会议号、简介卡去重复时间地点；普通参与者隐藏首页「管理端」入口；首页/管理端转发卡片带 `joinNo&joinName`，我的会议 `onLoad` 自动弹出加入；会议列表和管理端标签加待审核角标。
+- **验证**：`v2-test.cjs` 33 passed, 0 failed；`rls-sim.cjs` 20 passed, 0 failed（模拟只能改本人文档）；重建 `EXITCODE=0`；云函数部署回读 SHA-256 `43FF3042B310E4BD44EDB0F05D49439B9D4A18069FF094C50E97610390C41C31` 与本地一致；模拟器云调用 `listMine/getHome/adminData/searchConf/joinConf/memberList` 正常；`v8-shots/v8-states/v8-check.cjs` 截取八页、弹层、全屏投屏、等待签到、待审核角标、分享进入弹层。**仍待做**：两个真实微信号在体验版完成跨账号端到端实测。
 #### 部署通道实测记录
 
 - **当前成功路径：`cli.bat cloud functions deploy --names huiwu-api --remote-npm-install`**（开发者工具 `2.02.2612182 Nightly`，项目指向 `unpackage/dist/build/mp-weixin`），回读至 `conference-mp-tests/v2-remote-final` 核对哈希。
