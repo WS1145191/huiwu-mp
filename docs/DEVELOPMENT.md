@@ -8,7 +8,7 @@
 >
 > **v2 云端实测通过的核心链路（同一测试微信号）**：创建会议并生成 6 位会议号 → 同号可创建/管理多场 → 开启报名审核后报名为 `pending`（不生成参会证、不计入已报名）→ 审核通过变 `signed` 并生成参会证 → 同一微信号在两场会议各自独立报名、各自编号 → 生成签到码（可选 10–600 秒刷新间隔、手动截止或定时截止）→ 动态码签到成功、重复签到被拦 → 手动截止后口令签到返回 `CODE_CLOSED` → 定时到期后返回 `CODE_EXPIRED`。管理端界面、投屏大屏、参会证页已在模拟器逐屏截图核对；投屏二维码残影问题已修复（详见第五节）。
 >
-> **未验收项**：跨真实微信账号的多用户权限（仅本地桩件覆盖）、云存储资料上传预览、真机扫码、多人并发、正式 `SIGN_CODE_SECRET` 密钥，详见第五节「尚未验证」。
+> **未验收项**：跨真实微信账号的多用户权限（仅本地桩件覆盖）、云存储资料上传预览、真机扫码、多人并发，详见第五节「尚未验证」。（正式 `SIGN_CODE_SECRET` 已在 v10 配置到云端。）
 
 ---
 
@@ -130,8 +130,8 @@ huiwu-mp/
 2. 部署 `cloudfunctions/huiwu-api`，不要部署旧的 `cloudfunctions/api` 来替代它。HBuilderX 每次重新编译会清掉产物目录里的 `cloudfunctions`，构建后需把源码复制到 `unpackage/dist/build/mp-weixin/cloudfunctions/huiwu-api`（`index.js` 与 `package.json` 两个文件）再部署。
 3. 在云开发控制台手动创建七个集合：`conferences`、`agenda`、`signups`、`checkins`、`materials`、`users`、`checkin_sessions`，权限均为「读取全部数据，修改本人数据」。
 4. 部署后必须回读验证：从云端下载的 `index.js` 与源码哈希一致，并在小程序运行时调用云函数得到业务响应 `{ ok: true, data: … }`，而不是 `{ hello: 'world' }`。控制台显示「已部署」或命令行退出成功都不足以证明业务已上线。
-5. 在云端配置环境变量（当前尚未配置正式值）：
-   - `SIGN_CODE_SECRET`：签到码与备用口令的 HMAC 签名密钥，填独立随机值。未配置时业务代码使用演示占位值 `change-me-in-cloud-env`，只适合本地演示。
+5. 在云端配置环境变量（v10 起已配置）：
+   - `SIGN_CODE_SECRET`：签到码、备用口令与参会证 token 的 HMAC 签名密钥。**当前 `huiwu-api` 已在云开发控制台配置 64 位十六进制随机值**（只存云端，不写入仓库和文档）；未配置的环境会回退到演示占位值 `change-me-in-cloud-env`，只适合本地演示。更换密钥会让已下发的参会证 token 与当前签到码失效（需要时可重新生成签到码）。
    - 管理端口令 `ADMIN_PASSCODE` 已在 v2 中**彻底移除**，云端无需再配置。
 6. 云存储无需手动建目录，业务代码上传资料时使用 `materials/` 前缀。真实上传、预览权限和文件大小限制尚未验收。
 
@@ -251,7 +251,16 @@ huiwu-mp/
 - **云函数修复**：`setMemberRole` 改基于原始 `conferences.members` 并写 `updatedAt`（`mergeMembers` 兼容无时间戳的旧 admin）；议程修订/删除改用 `event` 字段，`kind` 留给业务类型，`loadAgenda` 兼容 v8 旧 `kind:'revision'`；`signup` 锁内复查；新增 `acquireKeyLock/releaseKeyLock` 按 `signupId` 串行化 `checkin/staffCheckin/staffManualCheckin/reviewSignup`；`codeStatus/mySignup/passInfo` 改 `requireMember`，`codeStatus` 对普通成员不下发口令/载荷。
 - **前端修复**：`admin.vue` 去掉 `pendingBadge` 与 `refresh()` 里的 `listMine`，角标直接用 `pendingCount`；`startTimer` 只在 `tab==='board'` 轮询（active 3s / 非 active 15s），`watch.tab` 切回 `board/signups` 立即刷新；`index.vue` `hasManaged` 改为 `list.some(role 为 owner/admin)`；`signup.vue` 收到 `ALREADY` 调 `mySignup` 回填编号；`checkin.vue` 新增 `manualReady` 让按钮 6 位才可用。
 - **验证**：`v2-test.cjs` **39 passed, 0 failed**（33 项旧回归 + 6 项 v9 新用例）；`rls-sim.cjs` 20 passed, 0 failed；重建 `EXITCODE=0`；`huiwu-mp/dist` 与 `conference-mp/unpackage/dist/build/mp-weixin` 逐文件哈希一致（排除 `project.private.config.json`）；云函数部署后回读 `conference-mp-tests/remote-check-v9/huiwu-api/index.js` SHA-256 `7CBA19D57ABE5230DC8EED6A1FBBFBBDE7A4BFA2CA43FB417D899776B9FC52E9`，与本地源码/产物一致。模拟器运行时核对（`conference-mp-tests/v9-check.cjs`、`v9-check2.cjs`，仅改内存）：`pendingBadge` 已无、注入 1 条待审后标签显示 `1`、`tab=conf` 7 秒内 0 次 `adminData`、`tab=board` 7.5 秒内 2 次、口令 3 位按钮带 `btn-disabled` / 6 位不带。
-- **仍属限制**：互斥只在单个云函数实例内生效，多实例并发需数据库唯一约束/事务；真实两个微信号体验版端到端实测、正式 `SIGN_CODE_SECRET`、云存储上传预览、CSV 实点、真机扫码仍未覆盖。
+- **仍属限制**：互斥只在单个云函数实例内生效，多实例并发需数据库唯一约束/事务；真实两个微信号体验版端到端实测、云存储上传预览、CSV 实点、真机扫码仍未覆盖。
+
+### v10 左右滑屏 + 云端正式密钥（2026-12-21 23:30 前后，前端产物已更新，待重新上传体验版）
+
+- **左右滑屏**：底部四个标签页（我的会议 / 议程 / 资料 / 签到）的根节点绑定 `@touchstart/@touchend/@touchcancel`。手指向左滑进入右边下一个标签，向右滑回到上一个标签；首尾页不越界。实现写在各自页面内（`onTabTouchStart/onTabTouchEnd/onTabTouchCancel` + 常量 `SWIPE_PREV/SWIPE_NEXT`），松手后调用 `wx.switchTab`；不读 `this.route`（实测 uni-app Vue 3 的页面实例上该属性为空），不拦截 `touchmove`，不需要新依赖或 `pages.json` 改动。签到页的输入框仍可正常聚焦输入。
+- **防误触**：|dx| ≥ 60px、|dx| > |dy| × 1.3、按下到抬起 ≤ 800ms 三者同时满足才切换；多指触摸、轻点、竖向滚动、慢速拖动都不切换；首页「创建会议 / 加入会议」弹层打开时不响应滑屏。
+- **额外尝试过但已移除的方案**：最初写成 `common/swipe.js` 共享模块 + `mixins`，开发者工具模拟器（uni-app Vue 3 编译）对 mixin 方法的注入不生效（`vm.$options.mixins` 丢失、调用报 `swipeTouchStart is not a function`），改为各页内联后正常；发布副本 `dist/common/` 中不应存在 `swipe.js`。
+- **云端 `SIGN_CODE_SECRET`**：通过开发者工具内置的「云开发控制台 → 云函数 → huiwu-api → 版本与配置 → 配置」界面，在「高级配置 → 环境变量」新增 `SIGN_CODE_SECRET` 并保存；值为 64 位十六进制随机数，只保存在云端，未写入仓库、日志或文档。保存后配置页回显该键。运行时通过 `codeStatus` 取回当前会话：`manualCode` 与 `code.sig` 都只能用新密钥复算成功、用源码里的占位值复算失败。
+- **验证**：`conference-mp-tests/v10-swipe-check.cjs`（模拟器真实 touch 事件）19 项全部符合预期：左滑 `index→agenda→material→checkin→checkin`，右滑 `checkin→material→agenda→index→index`，首尾不越界，竖向 / 斜向 / 短距离 / 慢速 / 多指 / 弹层打开 / 轻点均不切换，从议程出发左右滑正常；`v2-test.cjs` 39 passed, 0 failed；`rls-sim.cjs` 20 passed, 0 failed；重建 `EXITCODE=0`，`huiwu-mp/dist` 与 `conference-mp/unpackage/dist/build/mp-weixin` 逐文件哈希一致；changed 的 4 个页面源码与发布副本一致。
+- **注意**：云函数侧（含新密钥）无需再操作；小程序前端改动需在开发者工具重新上传并设为体验版后才在手机生效。滑屏是松手即切换（无跟手拖拽动画）；真机上的手感与微信手势冲突（如 iOS 边缘返回）仍待两台手机实测。
 
 #### 部署通道实测记录
 
@@ -266,7 +275,7 @@ huiwu-mp/
 - **跨真实微信账号的多人权限**：所有云端测试都用同一个测试 openid。主办者指定管理员、管理员审核/补签他人报名等跨账号写操作，受集合「只能修改本人数据」的 RLS 限制，可能失败；需自定义安全规则或管理员运行环境后再做两账号实测。
 - **云存储资料全链路**：只验证了外部链接资料的增删查；`wx.cloud.uploadFile`、预览、删除时云存储文件清理未实测。
 - **真机扫码与并发**：真机扫大屏码、扫参会证码、多人并发报名（编号 `A+max+1` 非原子）、多人同时签到未实测。
-- **正式密钥**：`SIGN_CODE_SECRET` 仍为占位值，尚未配置到云端环境变量。
+- **正式密钥**：已在 v10 于云开发控制台配置到 `huiwu-api` 的环境变量（64 位十六进制随机值，只存在云端）；本地测试桩件仍使用测试专用值。
 - **其他页面**：签到页、议程页、资料页、报名表单页只有代码与构建层验证，未逐屏截图；CSV 导出未在模拟器点击验证。
 - **v3 体验修复的真机部分**：卡片二维码已加大到 520rpx / 纯黑 / 可点开放大到 640rpx，模拟器截图中微信自家解码引擎与 OpenCV 均可解出；**真机摄像头对卡片码、放大码的识别效果仍需在手机上确认**。原生 `scroll-view` 弹层与标签栏在模拟器里用真实鼠标拖拽验证通过（创建会议弹层与标签栏），automator 的程序化 `scrollTo` / 触摸事件对部分 `scroll-view` 不生效属工具差异；真机手指滑动体验待确认。
 

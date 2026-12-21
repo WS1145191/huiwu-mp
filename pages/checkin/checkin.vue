@@ -1,5 +1,6 @@
 <template>
-  <view class="page">
+  <!-- v10：底部标签页左右滑屏切换（左滑到头，右滑回资料） -->
+  <view class="page" @touchstart="onTabTouchStart" @touchend="onTabTouchEnd" @touchcancel="onTabTouchCancel">
     <!-- 状态头部 -->
     <view class="hero" :class="stateClass">
       <view class="hero-mark" v-if="stateIcon === '✓'">
@@ -104,6 +105,10 @@
 <script>
 import { api, toast, dateLabel, cnDateStr, getCurrentConfId, clearCurrentConfId } from '../../common/api.js'
 
+// v10 底部标签页左右滑屏的相邻页：我的会议 ←→ 议程 ←→ 资料 ←→ 签到
+const SWIPE_PREV = '/pages/material/material'
+const SWIPE_NEXT = ''
+
 const METHOD = { code: '扫码签到', manual: '口令签到', staff: '工作人员扫码核验', pass: '参会证核验', manualStaff: '补签' }
 
 export default {
@@ -177,6 +182,34 @@ export default {
   },
   methods: {
     dateLabel,
+    // v10 底部标签页左右滑屏：左滑去下一个标签，右滑回上一个
+    onTabTouchStart(e) {
+      if (!e || !e.touches || e.touches.length !== 1) {
+        this.tabSwipe = null
+        return
+      }
+      const t = e.touches[0]
+      this.tabSwipe = { x: t.clientX != null ? t.clientX : t.pageX, y: t.clientY != null ? t.clientY : t.pageY, t: Date.now() }
+    },
+    onTabTouchEnd(e) {
+      const s = this.tabSwipe
+      this.tabSwipe = null
+      if (!s || !e || !e.changedTouches || !e.changedTouches.length) return
+      const t = e.changedTouches[0]
+      const dx = (t.clientX != null ? t.clientX : t.pageX) - s.x
+      const dy = (t.clientY != null ? t.clientY : t.pageY) - s.y
+      // 位移不足 / 偏竖向 / 太慢 都不切换
+      if (Date.now() - s.t > 800 || Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.3) return
+      // 签到是最后一个标签：右滑回资料，左滑没有下一页
+      const url = dx < 0 ? SWIPE_NEXT : SWIPE_PREV
+      if (!url) return
+      // #ifdef MP-WEIXIN
+      wx.switchTab({ url })
+      // #endif
+    },
+    onTabTouchCancel() {
+      this.tabSwipe = null
+    },
     async load() {
       const confId = getCurrentConfId()
       if (!confId) {

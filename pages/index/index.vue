@@ -1,5 +1,6 @@
 <template>
-  <view class="page">
+  <!-- v10：底部标签页左右滑屏切换（左滑去议程，右滑无上一页） -->
+  <view class="page" @touchstart="onTabTouchStart" @touchend="onTabTouchEnd" @touchcancel="onTabTouchCancel">
     <!-- 顶部主视觉 -->
     <view class="hero">
       <view class="hero-deco d1"></view>
@@ -187,6 +188,10 @@
 <script>
 import { api, toast, okToast, dateLabel, cnDateStr, getCurrentConfId, setCurrentConfId, clearCurrentConfId, confirmModal } from '../../common/api.js'
 
+// v10 底部标签页左右滑屏的相邻页：我的会议 ←→ 议程 ←→ 资料 ←→ 签到
+const SWIPE_PREV = ''
+const SWIPE_NEXT = '/pages/agenda/agenda'
+
 function emptyForm() {
   return { name: '', date: cnDateStr(), venue: '', organizer: '', intro: '' }
 }
@@ -246,6 +251,34 @@ export default {
   },
   methods: {
     dateLabel,
+    // v10 底部标签页左右滑屏：左滑去下一个标签，右滑回上一个；弹层打开时不响应
+    onTabTouchStart(e) {
+      if (!e || !e.touches || e.touches.length !== 1 || this.createShow || this.joinShow) {
+        this.tabSwipe = null
+        return
+      }
+      const t = e.touches[0]
+      this.tabSwipe = { x: t.clientX != null ? t.clientX : t.pageX, y: t.clientY != null ? t.clientY : t.pageY, t: Date.now() }
+    },
+    onTabTouchEnd(e) {
+      const s = this.tabSwipe
+      this.tabSwipe = null
+      if (!s || !e || !e.changedTouches || !e.changedTouches.length) return
+      const t = e.changedTouches[0]
+      const dx = (t.clientX != null ? t.clientX : t.pageX) - s.x
+      const dy = (t.clientY != null ? t.clientY : t.pageY) - s.y
+      // 位移不足 / 偏竖向 / 太慢 都不切换
+      if (Date.now() - s.t > 800 || Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.3) return
+      // 我的会议是第一个标签：左滑去议程，右滑没有上一页
+      const url = dx < 0 ? SWIPE_NEXT : SWIPE_PREV
+      if (!url) return
+      // #ifdef MP-WEIXIN
+      wx.switchTab({ url })
+      // #endif
+    },
+    onTabTouchCancel() {
+      this.tabSwipe = null
+    },
     stateText(s) {
       if (!s) return '未报名'
       if (s.status === 'pending') return '报名审核中'

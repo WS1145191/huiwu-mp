@@ -3,7 +3,7 @@
 学术会议会务服务微信小程序：多会议管理、报名审核、议程发布、动态签到码与现场投屏、资料分发、电子参会证。
 
 - 技术栈：uni-app（Vue 3 + Vite，HBuilderX 编译）→ 微信小程序 + 微信云开发（云函数 `huiwu-api` + 云数据库 + 云存储）
-- 界面：v8「浅蓝加深 + 层级收拢 + 跨账号可用」——v7 的设计变量（字阶 / 三档圆角 / 间距刻度）之上，修复了真实多账号环境下的成员写入与审核权限问题，并落地了转发邀请、待审核角标、管理端 6 个标签两行全显等改进；详见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) 的 v8 小节
+- 界面：v10「浅蓝加深 + 层级收拢 + 跨账号可用 + 左右滑屏」——在 v8/v9 的基础上，底部四个标签页（我的会议 / 议程 / 资料 / 签到）支持手指左右滑动切换；详见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) 的 v8 小节
 
 ## 目录
 
@@ -26,7 +26,7 @@ huiwu-mp/
 1. **直接预览**：微信开发者工具 → 导入项目 → 选择本仓库 `dist` 目录（`project.config.json` 里已含 AppID 与 `cloudfunctionRoot`）。
 2. **改源码**：用 HBuilderX 导入仓库根目录，运行到微信小程序模拟器；或参考 README 第五节第 6 小节用命令行编译（产物输出到 `dist`）。
 3. **云函数**：把 `cloudfunctions/huiwu-api` 部署为云函数 `huiwu-api`（云端安装依赖），并在云开发控制台创建 README 第四节列出的七个集合、配置环境变量 `SIGN_CODE_SECRET`。
-4. **本地回归**：`cd tests && node v2-test.cjs`，使用内存桩件验证云函数业务逻辑（当前 33 passed, 0 failed），不触碰云端数据。
+4. **本地回归**：`cd tests && node v2-test.cjs`，使用内存桩件验证云函数业务逻辑（当前 39 passed, 0 failed），不触碰云端数据。
 
 > 说明：`common/config.js` 中的云环境 ID 与 `manifest.json` 中的 AppID 指向本项目当前使用的开发环境；部署到你自己的环境时替换成自己的即可。正式使用前请为云环境设置独立的 `SIGN_CODE_SECRET`，并阅读 README「尚未验证」一节的已知限制。
 
@@ -98,7 +98,20 @@ huiwu-mp/
 
 **验证**：`v2-test.cjs` 由 33 项扩到 **39 passed, 0 failed**（新增：连续授权三个管理员不降级、编辑议程改类型 + v8 旧修订兼容、并发报名/签到/审核各只生效一次、`codeStatus` 权限与载荷裁剪、退出后 `passInfo/mySignup/codeStatus` 被拒）；`rls-sim.cjs` **20 passed, 0 failed**；`huiwu-mp/tests` 与 `conference-mp-tests` 同步更新。重建 `EXITCODE=0`，`dist` 与最新构建逐文件哈希一致；云端回读 `index.js` SHA-256 `7CBA19D57ABE5230DC8EED6A1FBBFBBDE7A4BFA2CA43FB417D899776B9FC52E9`，与 `cloudfunctions/huiwu-api/index.js` 一致。模拟器运行时核对：管理端 `pendingBadge` 已移除、注入 1 条待审后「报名与签到」标签出现 `1` 角标、`tab=conf` 7 秒内 0 次 `adminData`、`tab=board` 7.5 秒内 2 次、口令 3 位时按钮带 `btn-disabled` / 6 位时可用。
 
-**仍属已知限制**：并发互斥只在单个云函数实例内生效，多实例同时写仍需数据库唯一约束或事务兜底；真实两个微信号在体验版上的端到端实测、正式 `SIGN_CODE_SECRET`、云存储上传预览、CSV 实点、真机扫码未在本轮覆盖。
+**仍属已知限制**：并发互斥只在单个云函数实例内生效，多实例同时写仍需数据库唯一约束或事务兜底；真实两个微信号在体验版上的端到端实测、云存储上传预览、CSV 实点、真机扫码未在本轮覆盖。
+
+## v10 左右滑屏与正式密钥（相对 v9）
+
+| 项 | 做法 |
+| --- | --- |
+| 底部标签左右滑屏 | 四个 tab 页根节点绑定 `touchstart/touchend/touchcancel`：手指向左滑进入右边下一个标签、向右滑回到上一个标签，顺序为「我的会议 ⇄ 议程 ⇄ 资料 ⇄ 签到」；首尾不再越界。每个页面在自己文件内声明左右相邻页（`SWIPE_PREV/SWIPE_NEXT`）并调用 `wx.switchTab`，不拦截 `touchmove`，不引入任何依赖。 |
+| 防误触规则 | 水平位移 ≥ 60px、水平位移需大于垂直位移的 1.3 倍、按下到抬起不超过 800ms 才算滑屏；多指触摸、点按、竖向滚动、慢速拖动一律不切换。首页的「创建会议 / 加入会议」弹层打开时手势锁定。 |
+| 签到页口令输入 | 触摸事件挂在页面根节点，不阻止输入框聚焦与键盘输入；在口令输入框里横向划动同样会按上述阈值判定，不会误切走输入内容。 |
+| 云端 `SIGN_CODE_SECRET` | 已在云开发控制台为 `huiwu-api` 配置 64 位十六进制随机值（只在云端，不写入仓库）。运行时核对：云端下发的二维码签名与 6 位备用口令都能用该密钥算出、用代码里的演示占位值算不出，两者不一致时校验失败。 |
+
+**验证**：`conference-mp-tests/v10-swipe-check.cjs` 在微信开发者工具模拟器上对页面根节点发送真实 touch 事件，记录了 19 项：左滑 `index→agenda→material→checkin→checkin`、右滑 `checkin→material→agenda→index→index`、首尾不越界、竖向 / 斜向 / 短距离 / 慢速 / 多指 / 弹层打开 / 轻点均不切换、从议程出发左右滑正常；`v2-test.cjs` 39 passed, 0 failed，`rls-sim.cjs` 20 passed, 0 failed；重建 `EXITCODE=0`，`dist` 与最新构建产物逐文件哈希一致。
+
+**注意**：云函数已生效新密钥，无需再操作；**小程序前端（滑屏）需在开发者工具重新上传并设为体验版**，手机上才会生效。真机上的跟手动画未做（当前是松手后直接切换页面），真机实测仍待用两台手机完成。
 
 ## 许可
 
