@@ -1,4 +1,4 @@
-﻿// 模拟真实云端「只能修改本人创建的文档」的 RLS：找出跨账号会失败的写路径。
+// 模拟真实云端「只能修改本人创建的文档」的 RLS：找出跨账号会失败的写路径。
 // 运行: RLS_SIM=1 node rls-sim.cjs
 process.env.RLS_SIM = '1'
 process.env.SIGN_CODE_SECRET = 'test-secret-v2'
@@ -91,6 +91,21 @@ function check(name, ok, detail) { results.push({ name, ok: !!ok, detail }); con
   r = await call('uB', { action: 'leaveConf', confId: confA.id })
   check('B 退出会议（改 A 的会议文档 members）', r.ok, r)
 
+  // v13：取消（删除）本人的报名记录，只追加取消事件到本人名下，不修改原报名文档
+  await call('uD', { action: 'joinConf', confNo: confA.confNo })
+  await call('uD', { action: 'signup', confId: confA.id, form: { name: '赵六', org: '测试系', phone: '13600136000' } })
+  r = await call('uD', { action: 'cancelSignup', confId: confA.id })
+  check('D 取消本人的报名（追加本人名下的取消事件）', r.ok && r.data.status === 'cancelled', r)
+  r = await call('uD', { action: 'getHome', confId: confA.id })
+  check('D 取消后首页 mySignup 为 null、不计入已报名', r.ok && r.data.mySignup === null && r.data.stats.total === 2, r.ok ? [r.data.mySignup, r.data.stats] : r)
+  r = await call('uD', { action: 'signup', confId: confA.id, form: { name: '赵六', org: '测试系', phone: '13600136000' } })
+  check('D 取消后可重新报名（新编号，不占旧号）', r.ok && r.data.no === 'A0004', r)
+  r = await call('uD', { action: 'cancelSignup', confId: confA.id, signupId: signC.id, openid: 'uC' })
+  check('D 伪造 signupId/openid 只能取消自己的报名，不影响 C', r.ok && r.data.no === 'A0004' && store.data.signups.find((s) => s._id === signC.id).status !== 'cancelled', r)
+  r = await call('uE', { action: 'joinConf', confNo: confA.confNo })
+  r = await call('uE', { action: 'signup', confId: confA.id, form: { name: '钱七', org: '测试系', phone: '13600136001' } })
+  r = await call('uD', { action: 'cancelSignup', confId: confA.id })
+  check('D 取消后重复调用返回 NOT_FOUND', r.code === 'NOT_FOUND', r)
+
   console.log('\nSUMMARY passed=' + results.filter((x) => x.ok).length + ' failed=' + results.filter((x) => !x.ok).length)
 })().catch((e) => { console.error('ERR', e); process.exitCode = 1 })
-

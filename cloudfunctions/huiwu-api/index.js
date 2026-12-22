@@ -35,6 +35,13 @@ const GRACE_MS = 8 * 1000
 // 这些状态的报名不占名额、不计入统计、不生成参会证
 const DEAD_STATUS = { rejected: true, cancelled: true }
 
+// 报名记录状态：
+//   pending  待审核
+//   signed   已通过审核、待签到
+//   checked  已签到
+//   rejected 审核拒绝
+//   cancelled 参与者本人取消（v13 起「删除报名记录」= 取消：保留编号历史、不占名额、可重新报名）
+
 function ok(data) {
   return { ok: true, data }
 }
@@ -497,6 +504,25 @@ function mergeReviews(signups, reviews) {
   })
 }
 
+// 合并取消：参与者本人取消报名（kind='cancel'，只追加事件、不改原报名文档，RLS 友好）。
+// 只把尚未签到、且仍有效的报名改成 cancelled；历史编号保留，取消后可重新报名取得新编号。
+// 取消事件必须最后合并：已审核通过（signed）或待审核（pending）都可取消，已签到/已拒绝的不受影响。
+function mergeCancels(signups, cancels) {
+  const by = new Map()
+  for (const c of cancels) {
+    const old = by.get(c.signupId)
+    if (!old || (c.createdAt || 0) >= (old.createdAt || 0)) by.set(c.signupId, c)
+  }
+  return signups.map((s) => {
+    const c = by.get(s._id)
+    if (!c) return s
+    if (s.status === 'pending' || s.status === 'signed') {
+      return { ...s, status: 'cancelled', cancelledAt: c.createdAt || 0 }
+    }
+    return s
+  })
+}
+
 // 合并签到：同一 signup 以最新一条 checkin 记录为准
 function mergeCheckins(signups, checkins) {
   const by = new Map()
@@ -519,7 +545,8 @@ async function loadSignups(confId, where) {
   const signups = (await getAll(COL.SIGNUPS, where ? { confId, ...where } : { confId })).rows
   const reviews = await listEvents(confId, 'review')
   const checkins = await listEvents(confId, 'checkin')
-  return mergeCheckins(mergeReviews(signups, reviews), checkins)
+  const cancels = await listEvents(confId, 'cancel')
+  return mergeCancels(mergeCheckins(mergeReviews(signups, reviews), checkins), cancels)
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -658,7 +685,7 @@ async function deleteConf(event, openid) {
   }
   // 事件记录（签到/审核，存在 users 集合）一并清理；别人的记录删不掉时忽略，不影响删除会议
   for (const r of (await getAll(COL.USERS, { confId })).rows) {
-    if (r.kind === 'membership' || r.kind === 'checkin' || r.kind === 'review') {
+    if (r.kind === 'membership' || r.kind === 'checkin' || r.kind === 'review' || r.kind === 'cancel') {
       try { await removeDoc(COL.USERS, r._id) } catch (e) {}
     }
   }
@@ -892,6 +919,33 @@ async function mySignup(event, openid) {
   return ok({ signup })
 }
 
+// 取消（删除）本人的报名记录：只认微信注入的 openid，忽略前端传来的 signupId/openid。
+// 待审核、已通过未签到的报名可取消；已签到的不允许取消，保留签到记录与统计口径。
+// 取消采用追加事件（kind='cancel'，记在本人名下）→ 重新合并读取确认 → 才算成功；可重新报名新编号。
+async function cancelSignup(event, openid) {
+  const gate = await requireMember(event, openid)
+  if (gate.err) return gate.err
+  const confId = gate.conf._id
+  const before = (await loadSignups(confId)).find((s) => s.openid === openid && !DEAD_STATUS[s.status]) || null
+  if (!before) return fail('NOT_FOUND', '没有可取消的报名记录')
+  if (before.status === 'checked') return fail('ALREADY_CHECKED', '你已完成签到，不能取消报名')
+  const lockKey = 'signup:' + before._id
+  await acquireKeyLock(lockKey)
+  try {
+    // 拿到锁后复查：可能已被并发请求取消、签到或被审核拒绝
+    const cur = (await loadSignups(confId)).find((s) => s._id === before._id) || null
+    if (!cur || DEAD_STATUS[cur.status]) return fail('NOT_FOUND', '没有可取消的报名记录')
+    if (cur.status !== 'pending' && cur.status !== 'signed') return fail('ALREADY_CHECKED', '报名状态已变化，请刷新后重试')
+    await addEvent(openid, 'cancel', { signupId: cur._id, confId, name: cur.name, no: cur.no })
+    // 回读确认真的落库且合并为 cancelled（防止接口说成功、实际没写进去）
+    const after = (await loadSignups(confId)).find((s) => s._id === cur._id) || null
+    if (!after || after.status !== 'cancelled') return fail('CANCEL_FAILED', '取消报名未能保存，请稍后重试')
+    return ok({ id: cur._id, no: cur.no, status: 'cancelled', name: cur.name })
+  } finally {
+    releaseKeyLock(lockKey)
+  }
+}
+
 // 参会证：仅审核通过（signed/checked）后才有
 async function passInfo(event, openid) {
   const loginErr = requireLogin(openid)
@@ -935,7 +989,8 @@ async function reviewSignup(event, openid) {
   const target = (await getAll(COL.SIGNUPS, { _id: id })).rows[0]
   if (!target || target.confId !== gate.conf._id) return fail('NOT_FOUND', '报名记录不存在')
   // 同一报名的审核串行化：两个管理员同时点通过/拒绝时只有一个生效
-  const lockKey = 'review:' + id
+  // 与签到/取消共用同一把报名锁，避免「取消的同时被签到/审核」各写一条事件
+  const lockKey = 'signup:' + id
   await acquireKeyLock(lockKey)
   try {
     // 以「合并事件后的当前状态」判断是否已处理，避免重复审核
@@ -1098,13 +1153,16 @@ async function checkin(event, openid) {
     return fail('OUT_OF_TIME', `当前不在会议签到时间（会议日期 ${conf.date}）`)
   }
 
-  // 签到是本人操作，但记录统一写成事件（记在本人名下），不改原报名文档，读取时合并出 checked 状态。
+    // 签到是本人操作，但记录统一写成事件（记在本人名下），不改原报名文档，读取时合并出 checked 状态。
   // 幂等：同一报名的「查状态 → 写事件」放进互斥区，双击/并发只会有一次成功。
-  const lockKey = 'checkin:' + signup._id
+  const lockKey = 'signup:' + signup._id
   await acquireKeyLock(lockKey)
   try {
     const again = (await loadSignups(conf._id)).find((s) => s._id === signup._id)
-    if (!again || again.status === 'checked') return fail('ALREADY_CHECKED', '你已完成签到，无需重复操作')
+    // 等锁期间报名可能已被本人取消（或状态变化）：只有仍为 signed 才能写签到事件
+    if (!again || again.status === 'cancelled' || again.status === 'rejected') return fail('NOT_SIGNED', '请先完成报名再签到')
+    if (again.status === 'pending') return fail('NOT_APPROVED', '你的报名正在等待审核，通过后才能签到')
+    if (again.status === 'checked') return fail('ALREADY_CHECKED', '你已完成签到，无需重复操作')
     const at = `${now.date} ${now.hm}`
     await addEvent(openid, 'checkin', { signupId: signup._id, confId: conf._id, name: signup.name, no: signup.no, method, at, slot: codeInfo ? codeInfo.slot : null, round: sess.round })
     try {
@@ -1139,12 +1197,14 @@ async function staffCheckin(event, openid) {
   const sess = await settleSession(await latestSession(conf._id), ts)
   if (!sessionLive(sess, ts)) return fail('CODE_CLOSED', '签到已截止')
   // 工作人员核验：不改参会者的报名文档，追加一条 staff 签到事件（记在工作人员名下）
-  const lockKey = 'checkin:' + signupId
+  const lockKey = 'signup:' + signupId
   await acquireKeyLock(lockKey)
   try {
     const at = `${now.date} ${now.hm}`
     const latestState = (await loadSignups(signup.confId)).find((s) => s._id === signupId)
-    if (!latestState || latestState.status === 'checked') return fail('ALREADY_CHECKED', `${signup.name} 已完成签到`)
+    if (!latestState || latestState.status === 'cancelled' || latestState.status === 'rejected') return fail('BAD_PASS', '该报名已失效')
+    if (latestState.status === 'pending') return fail('NOT_APPROVED', '该报名尚未通过审核')
+    if (latestState.status !== 'signed') return fail('ALREADY_CHECKED', `${signup.name} 已完成签到`)
     await addEvent(openid, 'checkin', { signupId, confId: signup.confId, name: signup.name, no: signup.no, method: 'staff', at, round: sess.round })
     try {
       await addDoc(COL.CHECKINS, { signupId, confId: signup.confId, openid: signup.openid, name: signup.name, no: signup.no, method: 'staff', at, createdAt: ts, round: sess.round })
@@ -1176,11 +1236,13 @@ async function staffManualCheckin(event, openid) {
   if (!sessionLive(sess, ts)) return fail('CODE_CLOSED', '签到已截止')
   const now = cnNow(ts)
   // 补签：追加一条 staff 签到事件（记在工作人员名下），不改参会者本人的报名文档
-  const lockKey = 'checkin:' + s._id
+  const lockKey = 'signup:' + s._id
   await acquireKeyLock(lockKey)
   try {
     const latestState = (await loadSignups(gate.conf._id)).find((x) => x._id === s._id)
-    if (!latestState || latestState.status === 'checked') return fail('ALREADY_CHECKED', `${s.name} 已完成签到`)
+    if (!latestState || latestState.status === 'cancelled' || latestState.status === 'rejected') return fail('NOT_FOUND', '该报名已取消或失效，请重新查询')
+    if (latestState.status === 'pending') return fail('NOT_APPROVED', '该报名尚未通过审核')
+    if (latestState.status !== 'signed') return fail('ALREADY_CHECKED', `${s.name} 已完成签到`)
     const at = `${now.date} ${now.hm}`
     await addEvent(openid, 'checkin', { signupId: s._id, confId: gate.conf._id, name: s.name, no: s.no, method: 'manualStaff', at, round: sess.round })
     try {
@@ -1340,6 +1402,7 @@ const handlers = {
   deleteAgenda,
   signup,
   mySignup,
+  cancelSignup,
   passInfo,
   reviewSignup,
   setAudit,

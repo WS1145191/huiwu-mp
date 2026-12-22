@@ -698,6 +698,246 @@ async function createConf(openid, name, date) {
     assert.equal(r.code, 'NOT_MEMBER')
   })
 
+  // ===== v13：参与者取消（删除）自己的报名记录 =====
+  await test('v13 已报名未签到：本人可取消，列表/首页/参会证都消失、不计统计，可重新报名拿到新编号', async () => {
+    const c = await createConf('uV1', '取消报名测试会')
+    await call('uP1', { action: 'joinConf', confNo: c.confNo })
+    const form = { name: '甲同学', org: '软实', phone: '13800138005' }
+    let r = await call('uP1', { action: 'signup', confId: c.id, form })
+    assert.equal(r.ok, true, JSON.stringify(r))
+    assert.equal(r.data.no, 'A0001')
+    const oldId = r.data.id
+    assert.equal((await call('uP1', { action: 'getHome', confId: c.id })).data.stats.total, 1)
+    // 取消
+    r = await call('uP1', { action: 'cancelSignup', confId: c.id })
+    assert.equal(r.ok, true, JSON.stringify(r))
+    assert.equal(r.data.status, 'cancelled')
+    assert.equal(r.data.id, oldId)
+    assert.equal(r.data.no, 'A0001')
+    // 参与者自己的各个入口都不再显示
+    const mine = await call('uP1', { action: 'listMine' })
+    const row = mine.data.list.find((x) => x._id === c.id)
+    assert.equal(row.mySignup, null)
+    const h = await call('uP1', { action: 'getHome', confId: c.id })
+    assert.equal(h.data.mySignup, null)
+    assert.equal(h.data.stats.total, 0)
+    assert.equal(h.data.stats.checked, 0)
+    assert.equal(h.data.stats.pending, 0)
+    assert.equal(h.data.pendingCount, 0)
+    assert.equal((await call('uP1', { action: 'mySignup', confId: c.id })).data.signup, null)
+    assert.equal((await call('uP1', { action: 'passInfo', confId: c.id })).data.pass, null)
+    // 主办者端保留历史记录，状态为已取消，不计入已报名/到会率
+    let ad = await call('uV1', { action: 'adminData', confId: c.id })
+    let rec = ad.data.signups.find((s) => s._id === oldId)
+    assert.ok(rec)
+    assert.equal(rec.status, 'cancelled')
+    assert.ok(rec.cancelledAt > 0)
+    assert.equal(ad.data.signups.filter((s) => s.status === 'signed' || s.status === 'checked').length, 0)
+    // 重复取消：当前已经没有可取消的记录
+    r = await call('uP1', { action: 'cancelSignup', confId: c.id })
+    assert.equal(r.code, 'NOT_FOUND')
+    // 可重新报名：新记录、新编号；历史取消记录还在
+    r = await call('uP1', { action: 'signup', confId: c.id, form })
+    assert.equal(r.ok, true, JSON.stringify(r))
+    assert.notEqual(r.data.id, oldId)
+    assert.equal(r.data.no, 'A0002')
+    assert.equal(r.data.status, 'signed')
+    const h2 = await call('uP1', { action: 'getHome', confId: c.id })
+    assert.equal(h2.data.mySignup._id, r.data.id)
+    assert.equal(h2.data.stats.total, 1)
+    assert.equal((await call('uP1', { action: 'passInfo', confId: c.id })).data.pass.no, 'A0002')
+    ad = await call('uV1', { action: 'adminData', confId: c.id })
+    assert.equal(ad.data.signups.filter((s) => s.status === 'cancelled').length, 1)
+    assert.equal(ad.data.signups.filter((s) => s.status === 'signed').length, 1)
+    assert.equal(ad.data.signups.find((s) => s._id === oldId).status, 'cancelled')
+    // 已重新报名后不能重复报名
+    r = await call('uP1', { action: 'signup', confId: c.id, form })
+    assert.equal(r.code, 'ALREADY')
+    // 发给自己的报名事件记在本人名下，原报名文档保持原样（只读历史）
+    assert.equal(store.data.signups.find((s) => s._id === oldId).status, 'signed')
+  })
+
+  await test('v13 待审核可取消：待审角标清零、不能再被审核；取消后可重新报名再审核通过', async () => {
+    const c = await createConf('uV2', '待审取消测试会')
+    await call('uP2', { action: 'joinConf', confNo: c.confNo })
+    await call('uP3', { action: 'joinConf', confNo: c.confNo })
+    await call('uV2', { action: 'setAudit', confId: c.id, needAudit: true })
+    const form = { name: '乙同学', org: '软实', phone: '13800138006' }
+    let r = await call('uP2', { action: 'signup', confId: c.id, form })
+    assert.equal(r.ok, true, JSON.stringify(r))
+    assert.equal(r.data.status, 'pending')
+    const pendingId = r.data.id
+    let ad = await call('uV2', { action: 'adminData', confId: c.id })
+    assert.equal(ad.data.signups.filter((s) => s.status === 'pending').length, 1)
+    r = await call('uP2', { action: 'cancelSignup', confId: c.id })
+    assert.equal(r.ok, true, JSON.stringify(r))
+    ad = await call('uV2', { action: 'adminData', confId: c.id })
+    assert.equal(ad.data.signups.filter((s) => s.status === 'pending').length, 0)
+    assert.equal(ad.data.signups.find((s) => s._id === pendingId).status, 'cancelled')
+    const h = await call('uV2', { action: 'getHome', confId: c.id })
+    assert.equal(h.data.stats.pending, 0)
+    assert.equal(h.data.pendingCount, 0)
+    assert.equal((await call('uP3', { action: 'getHome', confId: c.id })).data.stats.pending, 0)
+    // 已取消的报名不能再被通过或拒绝（不会生成参会证）
+    r = await call('uV2', { action: 'reviewSignup', confId: c.id, signupId: pendingId, decision: 'approve' })
+    assert.equal(r.ok, false)
+    assert.equal(r.code, 'ALREADY_REVIEWED')
+    assert.equal((await call('uP3', { action: 'getHome', confId: c.id })).data.stats.pending, 0)
+    assert.equal((await call('uP2', { action: 'passInfo', confId: c.id })).data.pass, null)
+    // 重新报名 → 新编号 A0002、待审核；审核通过后可正常参会与签到
+    r = await call('uP2', { action: 'signup', confId: c.id, form })
+    assert.equal(r.ok, true, JSON.stringify(r))
+    assert.equal(r.data.no, 'A0002')
+    assert.notEqual(r.data.id, pendingId)
+    r = await call('uV2', { action: 'reviewSignup', confId: c.id, signupId: r.data.id, decision: 'approve' })
+    assert.equal(r.ok, true)
+    assert.equal((await call('uP2', { action: 'passInfo', confId: c.id })).data.pass.no, 'A0002')
+  })
+
+  await test('v13 只有本人能取消：非成员/未登录被拒；他人伪造 signupId、openid、confId 均无效', async () => {
+    const c = await createConf('uV3', '越权取消测试会')
+    const other = await createConf('uV4', '另一场会')
+    for (const u of ['uP4', 'uP5']) await call(u, { action: 'joinConf', confNo: c.confNo })
+    await call('uP5', { action: 'joinConf', confNo: other.confNo })
+    let r = await call('uP4', { action: 'signup', confId: c.id, form: { name: '丙同学', org: '软实', phone: '13800138007' } })
+    assert.equal(r.ok, true, JSON.stringify(r))
+    const mineId = r.data.id
+    const before = store.data.users.filter((u) => u.kind === 'cancel').length
+    // 同会议另一参与者：没有自己的报名 → NOT_FOUND，即使伪造了别人的 signupId/openid
+    r = await call('uP5', { action: 'cancelSignup', confId: c.id, signupId: mineId, openid: 'uP4', targetOpenid: 'uP4', id: mineId })
+    assert.equal(r.code, 'NOT_FOUND')
+    // 拿别的会议 confId 调也不能动本人这场会议的记录
+    r = await call('uP5', { action: 'cancelSignup', confId: other.id, signupId: mineId, openid: 'uP4' })
+    assert.equal(r.code, 'NOT_FOUND')
+    // 主办者调用该接口只会作用于自己（没报名 → NOT_FOUND），不能借此删除参与者的报名
+    r = await call('uV3', { action: 'cancelSignup', confId: c.id, signupId: mineId, openid: 'uP4' })
+    assert.equal(r.code, 'NOT_FOUND')
+    // 非成员、未登录、缺会议 ID
+    r = await call('uOutsider', { action: 'cancelSignup', confId: c.id, signupId: mineId })
+    assert.equal(r.code, 'NOT_MEMBER')
+    r = await call('', { action: 'cancelSignup', confId: c.id })
+    assert.equal(r.code, 'NO_LOGIN')
+    r = await call('uP4', { action: 'cancelSignup' })
+    assert.equal(r.code, 'BAD_PARAM')
+    // 本人记录毫发无损，也没有多出取消事件
+    assert.equal(store.data.users.filter((u) => u.kind === 'cancel').length, before)
+    assert.equal((await call('uP4', { action: 'getHome', confId: c.id })).data.mySignup._id, mineId)
+    // 同一用户在不同会议各自独立：uP5 在会议 others 的报名取消不影响 uP4
+    r = await call('uP5', { action: 'signup', confId: other.id, form: { name: '丁同学', org: '软实', phone: '13800138008' } })
+    assert.equal(r.ok, true, JSON.stringify(r))
+    const oId = r.data.id
+    r = await call('uP5', { action: 'cancelSignup', confId: c.id })
+    assert.equal(r.code, 'NOT_FOUND')
+    assert.equal((await call('uP5', { action: 'getHome', confId: other.id })).data.mySignup._id, oId)
+    assert.equal((await call('uP4', { action: 'getHome', confId: c.id })).data.mySignup._id, mineId)
+  })
+
+  await test('v13 已签到不能取消：保留签到记录与到会率；取消后的旧记录不能签到、不能被补签或核验', async () => {
+    const c = await createConf('uV5', '签到后取消测试会')
+    for (const u of ['uP6', 'uP7']) await call(u, { action: 'joinConf', confNo: c.confNo })
+    const form = (name, phone) => ({ name, org: '软实', phone })
+    let r = await call('uP6', { action: 'signup', confId: c.id, form: form('戊同学', '13800138009') })
+    assert.equal(r.ok, true)
+    const checkedId = r.data.id
+    r = await call('uP7', { action: 'signup', confId: c.id, form: form('己同学', '13800138010') })
+    assert.equal(r.ok, true)
+    const cancelledId = r.data.id
+    let sess = await call('uV5', { action: 'startCode', confId: c.id, refreshSeconds: 60, mode: 'manual' })
+    assert.equal(sess.ok, true, JSON.stringify(sess))
+    r = await call('uP6', { action: 'checkin', confId: c.id, manualCode: sess.data.manualCode })
+    assert.equal(r.ok, true, JSON.stringify(r))
+    const passBefore = (await call('uP6', { action: 'passInfo', confId: c.id })).data.pass
+    assert.ok(passBefore)
+    // 已签到：拒绝取消，仍为已签到并生成参会证
+    r = await call('uP6', { action: 'cancelSignup', confId: c.id })
+    assert.equal(r.ok, false)
+    assert.equal(r.code, 'ALREADY_CHECKED')
+    let h = await call('uP6', { action: 'getHome', confId: c.id })
+    assert.equal(h.data.mySignup.status, 'checked')
+    assert.equal(h.data.stats.total, 2)
+    assert.equal(h.data.stats.checked, 1)
+    assert.equal((await call('uP6', { action: 'passInfo', confId: c.id })).data.pass.token, passBefore.token)
+    // uP7 取消后不能再签到、不能被补签、旧参会证二维码不能被工作人员核验
+    const pass7 = (await call('uP7', { action: 'passInfo', confId: c.id })).data.pass
+    r = await call('uP7', { action: 'cancelSignup', confId: c.id })
+    assert.equal(r.ok, true, JSON.stringify(r))
+    r = await call('uP7', { action: 'checkin', confId: c.id, manualCode: sess.data.manualCode })
+    assert.equal(r.ok, false)
+    assert.equal(r.code, 'NOT_SIGNED')
+    r = await call('uP7', { action: 'checkin', confId: c.id, token: pass7.token, mode: 'pass' })
+    assert.equal(r.code, 'NOT_SIGNED')
+    r = await call('uV5', { action: 'staffManualCheckin', confId: c.id, keyword: 'A0002' })
+    assert.equal(r.code, 'NOT_FOUND')
+    r = await call('uV5', { action: 'staffCheckin', payload: `P|${cancelledId}|${pass7.token}` })
+    assert.equal(r.code, 'BAD_PASS')
+    assert.equal(store.data.users.filter((u) => u.kind === 'checkin' && u.signupId === cancelledId).length, 0)
+    // 已签到的那条仍可工作人员补签查询到（已签到提示），数据未受影响
+    r = await call('uV5', { action: 'staffManualCheckin', confId: c.id, keyword: 'A0001' })
+    assert.equal(r.code, 'ALREADY_CHECKED')
+    // 主办者统计与列表：1 条已签到 + 1 条已取消
+    const ad = await call('uV5', { action: 'adminData', confId: c.id })
+    assert.equal(ad.data.signups.find((s) => s._id === checkedId).status, 'checked')
+    assert.equal(ad.data.signups.find((s) => s._id === cancelledId).status, 'cancelled')
+    h = await call('uV5', { action: 'getHome', confId: c.id })
+    assert.equal(h.data.stats.total, 1)
+    assert.equal(h.data.stats.checked, 1)
+    // 已签到者再次报名被拒，编号不回收
+    r = await call('uP6', { action: 'signup', confId: c.id, form: form('戊同学', '13800138009') })
+    assert.equal(r.code, 'ALREADY')
+    r = await call('uP7', { action: 'signup', confId: c.id, form: form('己同学', '13800138010') })
+    assert.equal(r.ok, true, JSON.stringify(r))
+    assert.equal(r.data.no, 'A0003')
+  })
+
+  await test('v13 并发：同一报名连续点两次取消只成功一次；取消与签到同时到达只有一个生效', async () => {
+    const c = await createConf('uV6', '并发取消失败测试会')
+    for (const u of ['uP8', 'uP9']) await call(u, { action: 'joinConf', confNo: c.confNo })
+    await call('uV6', { action: 'startCode', confId: c.id, refreshSeconds: 60, mode: 'manual' })
+    const code = (await call('uV6', { action: 'codeStatus', confId: c.id })).data.session.manualCode
+    const form = (name, phone) => ({ name, org: '软实', phone })
+    // 1) 两次取消并发
+    let r = await call('uP8', { action: 'signup', confId: c.id, form: form('庚同学', '13800138011') })
+    assert.equal(r.ok, true)
+    const id8 = r.data.id
+    const pair = await Promise.all([
+      call('uP8', { action: 'cancelSignup', confId: c.id }),
+      call('uP8', { action: 'cancelSignup', confId: c.id })
+    ])
+    assert.equal(pair.filter((x) => x.ok).length, 1, JSON.stringify(pair))
+    assert.equal(pair.find((x) => !x.ok).code, 'NOT_FOUND')
+    assert.equal(store.data.users.filter((u) => u.kind === 'cancel' && u.signupId === id8).length, 1)
+    assert.equal((await call('uP8', { action: 'getHome', confId: c.id })).data.mySignup, null)
+    // 2) 取消与签到并发：无论谁先拿到锁，最终状态都与唯一成功的那次操作一致
+    for (const round of [0, 1]) {
+      const u = 'uRace' + round
+      await call(u, { action: 'joinConf', confNo: c.confNo })
+      r = await call(u, { action: 'signup', confId: c.id, form: form('并发者' + round, '1380013801' + (2 + round)) })
+      assert.equal(r.ok, true, JSON.stringify(r))
+      const sid = r.data.id
+      const [a, b] = await Promise.all([
+        call(u, { action: 'cancelSignup', confId: c.id }),
+        call(u, { action: 'checkin', confId: c.id, manualCode: code })
+      ])
+      assert.equal([a, b].filter((x) => x.ok).length, 1, JSON.stringify({ round, a, b }))
+      // 取消成功时 getHome 的 mySignup 为 null；签到成功时为 checked
+      const mine = (await call(u, { action: 'getHome', confId: c.id })).data.mySignup
+      const cancelEvents = store.data.users.filter((x) => x.kind === 'cancel' && x.signupId === sid).length
+      const checkEvents = store.data.users.filter((x) => x.kind === 'checkin' && x.signupId === sid).length
+      if (a.ok) {
+        assert.equal(b.code, 'NOT_SIGNED')
+        assert.equal(mine, null)
+        assert.equal(cancelEvents, 1)
+        assert.equal(checkEvents, 0)
+      } else {
+        assert.equal(a.code, 'ALREADY_CHECKED')
+        assert.equal(b.ok, true)
+        assert.equal(mine.status, 'checked')
+        assert.equal(cancelEvents, 0)
+        assert.equal(checkEvents, 1)
+      }
+    }
+  })
+
   await test('非法 action 返回 NO_ACTION；无 OPENID 拒绝登录类操作', async () => {
     let r = await call('uA', { action: 'nope' })
     assert.equal(r.code, 'NO_ACTION')

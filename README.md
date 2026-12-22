@@ -113,6 +113,30 @@ huiwu-mp/
 
 **注意**：云函数已生效新密钥，无需再操作；**小程序前端（滑屏）需在开发者工具重新上传并设为体验版**，手机上才会生效。真机上的跟手动画未做（当前是松手后直接切换页面），真机实测仍待用两台手机完成。
 
+## v13 整页跟手滑屏与取消报名（相对 v12）
+
+| 项 | 做法 |
+| --- | --- |
+| 跟手动画 | 新增 `common/tabSwipe.js` 工厂（uni-app Vue3 页面 mixin 不生效，改为在四页展开 computed/methods）。根节点在 `touchmove` 中实时写 `translate3d(x,0,0)` 跟手；向左滑去下一页、向右滑回上一页，顺序「我的会议 ⇄ 议程 ⇄ 资料 ⇄ 签到」。 |
+| 切换与回弹 | 松手时拖过屏宽 20%、或末段速度超过 0.35px/ms 且方向一致（轻扫）→ 当前页 170ms 滑出到屏外，`wx.switchTab` 后新页从另一侧以 230ms 缓动滑入；未达阈值或 `touchcancel` → 250ms 缓动回弹。首尾页无相邻页时使用阻尼（×0.24，最多 16% 屏宽）并必回弹。 |
+| 防误触 | 起手 9px 死区先判方向：竖向为主放弃拖动、交还原生滚动；弹层（创建/加入会议）打开时锁定；多指、`touchcancel` 不切页；资料筛选条、议程日期条两个横向 `scroll-view` 用 `@touchstart.stop` 阻止根节点抢手势。 |
+| 下半屏不能滑 | 四个 tab 页根节点加 `.tab-screen { min-height: 100vh; }`，内容再短（空态）根节点也覆盖整屏空白区，能接住左右滑动触摸。 |
+| 取消（删除）报名 | 参与者首页「我参加的」卡片上，未签到报名旁新增危险样式小按钮「取消报名」，点击后 `wx.showModal` 二次确认，再调云函数 `cancelSignup({ confId })`；成功提示并刷新为「未报名」，按钮消失。已签到记录不显示按钮、服务端也拒绝取消，保留到会统计。 |
+| 取消的后端语义 | `cancelSignup` 只认微信注入的 `OPENID`，忽略前端传入的 `signupId/openid`；仅待审核或已通过未签到可取消，重复取消返回 `NOT_FOUND`。采用追加事件 `users.kind='cancel'`（RLS 友好，不改历史报名文档），`loadSignups` 最后合并为 `cancelled` 并回读确认；`listMine/getHome/mySignup/passInfo/checkin/staffCheckin/staffManualCheckin` 均不再把已取消当有效报名，统计不计入、待审核角标清零、旧参会证核验失效；历史编号保留不复用，取消后可重新报名取得新编号。审核/签到/取消共用同一把报名锁，避免并发交叉写入。 |
+
+**验证**：
+- `v2-test.cjs` **44 passed, 0 failed**（原 39 项 + 5 项 v13：已报名未签到取消与重报、待审核取消与重报审核、越权/伪造参数拦截、已签到不可取消及失效参会证/补签拒绝、并发双击取消与取消×签到竞态各只生效一次）；`rls-sim.cjs` **25 passed, 0 failed**（新增 5 项本人取消在 RLS 模拟下成功、不影响他人）。
+- 重建 `EXITCODE=0`，`huiwu-mp/dist` 与 `conference-mp/unpackage/dist/build/mp-weixin` 逐文件哈希一致（排除 `project.private.config.json`）；`common/tabSwipe.js` 与四个页面源码同步到发布仓库。
+- `conference-mp-tests/v13-swipe-check.cjs` 在微信开发者工具模拟器（390×671）发送真实 touch 事件，**25 项全通过**：中途跟手 `x=-56 anim=false` 且内联 style 已生效、未达阈值 250ms 回弹归零、来回拖反向阻尼、拖过 20% 时 170ms 滑出到 `-390` 并采到新页 `+390→0` 的 230ms 进场帧、快速轻扫 40px 切换、慢速短距离不切换、首页右拖与签到左拖阻尼限幅回弹、四页正向 `index→agenda→material→checkin` 与反向完整返回、竖向滑动不位移、资料筛选条内滑动不拖页、创建/加入弹层锁定、`touchcancel` 回弹、首页/短内容空态在窗口高度 92% 的下半屏空白也能接住跟手并切页。
+- 实测中发现并修复：真机/自动化环境下松手坐标常与最后一次 `touchmove` 相同，原「松手点−最后移动点」算法使末速度恒为 0、轻扫失效；改为松手点未推进时沿用拖动末段的 EMA 速度，停住超过 50ms 才按 0 计。
+- `v13-cloud-flow.cjs` 用模拟器真实调用已部署云函数：**14 项全通过**（临时会议报名 A0001 → 取消 → `listMine.mySignup=null`、首页 `stats.total=0`、参会证为空、管理端保留 `cancelled` 历史 → 重复取消 `NOT_FOUND` → 重新报名 A0002 → 再次取消成功 → `deleteConf` 清理临时会议，`listMine` 不再列出）。
+- `v13-ui-check.cjs` 在模拟器运行时用内存假云端驱动真实首页：**15 项全通过**（按钮渲染与 danger 类、二次确认后才发 `cancelSignup`、点取消不发请求、成功 toast 后刷新为未报名并隐藏按钮、失败 toast 且保留按钮/复位 loading、已签到不显示按钮且方法直接调用被拦住、请求中显示取消中并忽略重复触发）。云端真实数据未被界面用例修改。
+- 云端回读：`huiwu-api` 已通过开发者工具 CLI `--remote-npm-install` 重新部署；下载到 `conference-mp-tests/remote-check-v13` 的 `index.js` SHA-256 `381C722574F77C4511DF6699D0822CC32FFD35D29FC512BE40F1C3D1D2D4536E`，与源码、发布仓库云函数副本一致。真实云端调用 `cancelSignup` 已验证路由到新版本（缺 `confId` 返回 `BAD_PARAM`）。
+
+**注意 / 仍属限制**：小程序前端需在开发者工具重新上传并设为体验版，手机端才会看到新版；本轮在开发者工具模拟器验收（390×671），真机手感、多实例并发取消/签到竞态（进程内锁不跨实例）与两个真实微信账号互测仍待完成。取消是软取消：用户界面不再显示该条报名，主办者管理端仍保留 `已取消` 历史记录与编号。
+
+**文档同步**：本段与 `PLAN.md`、`docs/DEVELOPMENT.md` 的 v13 记录同时写入 `conference-mp/` 活跃源码副本。
+
 ## 许可
 
 本项目为课程 / 竞赛作品，二维码编码算法源自 Kazuhiko Arase 的 MIT 开源实现，详见 README 第七节。

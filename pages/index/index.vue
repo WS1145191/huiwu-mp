@@ -1,15 +1,12 @@
 <template>
-  <!-- v10：底部标签页左右滑屏切换（左滑去议程，右滑无上一页） -->
-  <view class="page" @touchstart="onTabTouchStart" @touchend="onTabTouchEnd" @touchcancel="onTabTouchCancel">
+  <!-- v13：底部标签页整页跟手滑屏（左滑去议程，右滑无上一页回弹） -->
+  <view class="page tab-screen" :style="tabSwipeStyle" @touchstart="onTabTouchStart" @touchmove="onTabTouchMove" @touchend="onTabTouchEnd" @touchcancel="onTabTouchCancel">
     <!-- 顶部主视觉 -->
     <view class="hero">
       <view class="hero-deco d1"></view>
       <view class="hero-deco d2"></view>
-      <view class="hero-top row between">
-        <view class="brand row">
-          <text class="brand-name">智会 · 会务通</text>
-        </view>
-      <view class="admin-entry" v-if="hasManaged" @tap="goAdmin">管理端</view>
+      <view class="hero-top row" v-if="hasManaged">
+        <view class="admin-entry" @tap="goAdmin">管理端</view>
       </view>
       <view class="hero-eyebrow">我的会议</view>
       <view class="hero-title">创建、加入、管理你的会议</view>
@@ -129,7 +126,16 @@
           <view class="conf-meta">{{ dateLabel(c.date) }} · {{ c.venue }}</view>
           <view class="row between mt16">
             <view class="conf-no">会议号 <text class="conf-no-num">{{ c.confNo }}</text></view>
-            <view class="sign-state" :class="stateClass(c.mySignup)">{{ stateText(c.mySignup) }}</view>
+            <view class="row joined-actions">
+              <view class="sign-state" :class="stateClass(c.mySignup)">{{ stateText(c.mySignup) }}</view>
+              <!-- v13：参与者可取消（删除）自己的报名记录；已签到的记录保留 -->
+              <view
+                v-if="c.mySignup && c.mySignup.status !== 'checked'"
+                class="mini-btn danger joined-cancel"
+                :class="{ 'is-busy': cancellingId === c._id }"
+                @tap.stop="cancelSignup(c)"
+              >{{ cancellingId === c._id ? '取消中…' : '取消报名' }}</view>
+            </view>
           </view>
         </view>
       </view>
@@ -187,10 +193,14 @@
 
 <script>
 import { api, toast, okToast, dateLabel, cnDateStr, getCurrentConfId, setCurrentConfId, clearCurrentConfId, confirmModal } from '../../common/api.js'
+import { createTabSwipe, tabSwipeState, tabSwipeShow, tabSwipeHide } from '../../common/tabSwipe.js'
 
-// v10 底部标签页左右滑屏的相邻页：我的会议 ←→ 议程 ←→ 资料 ←→ 签到
-const SWIPE_PREV = ''
-const SWIPE_NEXT = '/pages/agenda/agenda'
+// v13 底部标签页整页跟手滑屏：我的会议 ←→ 议程 ←→ 资料 ←→ 签到；首页两个弹层打开时不响应
+const tabSwipe = createTabSwipe({
+  prev: '',
+  next: '/pages/agenda/agenda',
+  locked() { return this.createShow || this.joinShow }
+})
 
 function emptyForm() {
   return { name: '', date: cnDateStr(), venue: '', organizer: '', intro: '' }
@@ -210,11 +220,14 @@ export default {
       joinHits: [],
       busy: false,
       joining: false,
+      cancellingId: '',
       pendingJoinNo: '',
-      pendingJoinName: ''
+      pendingJoinName: '',
+      tabSwipe: tabSwipeState()
     }
   },
   computed: {
+    ...tabSwipe.computed,
     activeList() { return this.list.filter((c) => c.status !== 'archived') },
     archived() { return this.list.filter((c) => c.status === 'archived') },
     created() { return this.activeList.filter((c) => c.role === 'owner') },
@@ -232,6 +245,7 @@ export default {
     }
   },
   onShow() {
+    tabSwipeShow(this, tabSwipe)
     this.load().then(() => {
       if (this.pendingJoinNo) {
         const no = this.pendingJoinNo
@@ -242,6 +256,12 @@ export default {
       }
     })
   },
+  onHide() {
+    tabSwipeHide(this, tabSwipe)
+  },
+  onUnload() {
+    tabSwipeHide(this, tabSwipe)
+  },
   onPullDownRefresh() {
     this.load().then(() => {
       // #ifdef MP-WEIXIN
@@ -250,35 +270,8 @@ export default {
     })
   },
   methods: {
+    ...tabSwipe.methods,
     dateLabel,
-    // v10 底部标签页左右滑屏：左滑去下一个标签，右滑回上一个；弹层打开时不响应
-    onTabTouchStart(e) {
-      if (!e || !e.touches || e.touches.length !== 1 || this.createShow || this.joinShow) {
-        this.tabSwipe = null
-        return
-      }
-      const t = e.touches[0]
-      this.tabSwipe = { x: t.clientX != null ? t.clientX : t.pageX, y: t.clientY != null ? t.clientY : t.pageY, t: Date.now() }
-    },
-    onTabTouchEnd(e) {
-      const s = this.tabSwipe
-      this.tabSwipe = null
-      if (!s || !e || !e.changedTouches || !e.changedTouches.length) return
-      const t = e.changedTouches[0]
-      const dx = (t.clientX != null ? t.clientX : t.pageX) - s.x
-      const dy = (t.clientY != null ? t.clientY : t.pageY) - s.y
-      // 位移不足 / 偏竖向 / 太慢 都不切换
-      if (Date.now() - s.t > 800 || Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.3) return
-      // 我的会议是第一个标签：左滑去议程，右滑没有上一页
-      const url = dx < 0 ? SWIPE_NEXT : SWIPE_PREV
-      if (!url) return
-      // #ifdef MP-WEIXIN
-      wx.switchTab({ url })
-      // #endif
-    },
-    onTabTouchCancel() {
-      this.tabSwipe = null
-    },
     stateText(s) {
       if (!s) return '未报名'
       if (s.status === 'pending') return '报名审核中'
@@ -321,6 +314,28 @@ export default {
         return
       }
       okToast('会议已恢复')
+      this.load()
+    },
+    // 取消（删除）自己的报名记录：软取消保留历史与编号，取消后可重新报名
+    async cancelSignup(c) {
+      if (this.cancellingId) return
+      const checked = c.mySignup && c.mySignup.status === 'checked'
+      if (checked) return
+      const yes = await confirmModal('取消报名', `确定取消你在「${c.name}」的报名吗？取消后不再占名额，可以重新报名。`)
+      if (!yes) return
+      this.cancellingId = c._id
+      let res
+      try {
+        res = await api('cancelSignup', { confId: c._id })
+      } finally {
+        this.cancellingId = ''
+      }
+      if (!res.ok) {
+        toast(res.msg || '取消报名失败')
+        this.load()
+        return
+      }
+      okToast('已取消报名')
       this.load()
     },
     // 删除会议（仅主办者）：列表里直接可删，不必先进管理端；云函数会级联清理议程、资料、报名、签到与签到码
@@ -437,10 +452,8 @@ export default {
 .hero-deco { position: absolute; border-radius: 50%; border: 2rpx solid rgba(255, 255, 255, 0.55); }
 .hero-deco.d1 { width: 380rpx; height: 380rpx; right: -130rpx; top: -120rpx; background: rgba(255, 255, 255, 0.24); }
 .hero-deco.d2 { width: 240rpx; height: 240rpx; right: 60rpx; bottom: -150rpx; background: rgba(90, 150, 230, 0.12); border-color: rgba(255, 255, 255, 0.5); }
-.hero-top { position: relative; z-index: 2; margin-bottom: 20rpx; }
-.brand { align-items: center; }
-.brand-name { font-size: 29rpx; font-weight: 600; letter-spacing: 3rpx; color: #123258; }
-.admin-entry { padding: 8rpx 24rpx; border-radius: 999rpx; font-size: 24rpx; color: var(--blue-ink); background: rgba(255, 255, 255, 0.66); border: 2rpx solid rgba(42, 114, 206, 0.30); }
+.hero-top { position: relative; z-index: 2; justify-content: flex-end; margin-bottom: 20rpx; }
+.admin-entry { padding: 8rpx 24rpx; border-radius: 999rpx; font-size: 24rpx; color: #B8860B; background: rgba(255, 255, 255, 0.66); border: 2rpx solid rgba(42, 114, 206, 0.30); }
 .hero-eyebrow { position: relative; z-index: 2; font-size: 22rpx; color: #184E96; letter-spacing: 3rpx; margin-bottom: 8rpx; font-weight: 500; }
 .hero-title { position: relative; z-index: 2; font-size: 36rpx; font-weight: 700; line-height: 1.4; color: #0C2342; }
 .hero-sub { position: relative; z-index: 2; font-size: 24rpx; color: rgba(18, 50, 88, 0.80); margin-top: 8rpx; }
@@ -471,6 +484,8 @@ export default {
 .role-archived { background: #EEF1F5; color: var(--ink-3); }
 .conf-card.archived { opacity: 0.82; }
 .sign-state { font-size: 23rpx; padding: 4rpx 16rpx; border-radius: 999rpx; }
+.joined-actions { flex-shrink: 0; }
+.joined-cancel { padding: 4rpx 16rpx; font-size: 22rpx; white-space: nowrap; }
 .st-none { background: #EEF1F5; color: var(--ink-3); }
 .st-pending { background: var(--gold-soft); color: #A4762A; }
 .st-signed { background: var(--blue-soft); color: var(--blue-ink); }

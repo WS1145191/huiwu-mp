@@ -67,6 +67,11 @@ view, text, button, input, textarea, picker, scroll-view, canvas {
   padding: 24rpx 24rpx 60rpx;
 }
 
+/* v13：底部标签页根节点撑满整屏，页面内容较短时下半屏空白处也能接住左右滑屏触摸 */
+.tab-screen {
+  min-height: 100vh;
+}
+
 /* ============ 卡片 ============ */
 .card {
   background: #FFFFFF;

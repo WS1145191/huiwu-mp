@@ -1,6 +1,6 @@
 <template>
-  <!-- v10：底部标签页左右滑屏切换（左滑去资料，右滑回我的会议） -->
-  <view class="page" @touchstart="onTabTouchStart" @touchend="onTabTouchEnd" @touchcancel="onTabTouchCancel">
+  <!-- v13：底部标签页整页跟手滑屏（左滑去资料，右滑回我的会议） -->
+  <view class="page tab-screen" :style="tabSwipeStyle" @touchstart="onTabTouchStart" @touchmove="onTabTouchMove" @touchend="onTabTouchEnd" @touchcancel="onTabTouchCancel">
     <!-- 会议头 -->
     <view class="head" v-if="conf">
       <view class="head-title">{{ conf.name }}</view>
@@ -31,7 +31,7 @@
 
     <block v-else>
       <!-- 日期切换 -->
-      <scroll-view v-if="days.length > 1" scroll-x class="day-tabs">
+      <scroll-view v-if="days.length > 1" scroll-x class="day-tabs" @touchstart.stop="tabChildTouch">
         <view
           v-for="d in days"
           :key="d"
@@ -78,10 +78,10 @@
 <script>
 import { api, dateLabel, weekOf, cnDateStr, cnHM, getCurrentConfId, clearCurrentConfId } from '../../common/api.js'
 import { MATERIAL_FILTER_KEY } from '../../common/config.js'
+import { createTabSwipe, tabSwipeState, tabSwipeShow, tabSwipeHide } from '../../common/tabSwipe.js'
 
-// v10 底部标签页左右滑屏的相邻页：我的会议 ←→ 议程 ←→ 资料 ←→ 签到
-const SWIPE_PREV = '/pages/index/index'
-const SWIPE_NEXT = '/pages/material/material'
+// v13 底部标签页整页跟手滑屏：我的会议 ←→ 议程 ←→ 资料 ←→ 签到
+const tabSwipe = createTabSwipe({ prev: '/pages/index/index', next: '/pages/material/material' })
 
 const KIND_CLASS = {
   '签到': 'tag-gold',
@@ -101,10 +101,12 @@ export default {
       materials: [],
       activeDay: '',
       now: Date.now(),
-      errMsg: ''
+      errMsg: '',
+      tabSwipe: tabSwipeState()
     }
   },
   computed: {
+    ...tabSwipe.computed,
     days() {
       const set = []
       for (const a of this.agenda) if (set.indexOf(a.day) === -1) set.push(a.day)
@@ -115,8 +117,15 @@ export default {
     }
   },
   onShow() {
+    tabSwipeShow(this, tabSwipe)
     this.now = Date.now()
     this.load()
+  },
+  onHide() {
+    tabSwipeHide(this, tabSwipe)
+  },
+  onUnload() {
+    tabSwipeHide(this, tabSwipe)
   },
   onPullDownRefresh() {
     this.load().then(() => {
@@ -126,35 +135,8 @@ export default {
     })
   },
   methods: {
+    ...tabSwipe.methods,
     dateLabel,
-    // v10 底部标签页左右滑屏：左滑去下一个标签，右滑回上一个
-    onTabTouchStart(e) {
-      if (!e || !e.touches || e.touches.length !== 1) {
-        this.tabSwipe = null
-        return
-      }
-      const t = e.touches[0]
-      this.tabSwipe = { x: t.clientX != null ? t.clientX : t.pageX, y: t.clientY != null ? t.clientY : t.pageY, t: Date.now() }
-    },
-    onTabTouchEnd(e) {
-      const s = this.tabSwipe
-      this.tabSwipe = null
-      if (!s || !e || !e.changedTouches || !e.changedTouches.length) return
-      const t = e.changedTouches[0]
-      const dx = (t.clientX != null ? t.clientX : t.pageX) - s.x
-      const dy = (t.clientY != null ? t.clientY : t.pageY) - s.y
-      // 位移不足 / 偏竖向 / 太慢 都不切换
-      if (Date.now() - s.t > 800 || Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.3) return
-      // 左滑去下一个标签（资料），右滑回上一个标签（我的会议）
-      const url = dx < 0 ? SWIPE_NEXT : SWIPE_PREV
-      if (!url) return
-      // #ifdef MP-WEIXIN
-      wx.switchTab({ url })
-      // #endif
-    },
-    onTabTouchCancel() {
-      this.tabSwipe = null
-    },
     weekOf,
     kindClass(kind) {
       return KIND_CLASS[kind] || ''

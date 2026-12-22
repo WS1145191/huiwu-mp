@@ -1,6 +1,6 @@
 <template>
-  <!-- v10：底部标签页左右滑屏切换（左滑去签到，右滑回议程） -->
-  <view class="page" @touchstart="onTabTouchStart" @touchend="onTabTouchEnd" @touchcancel="onTabTouchCancel">
+  <!-- v13：底部标签页整页跟手滑屏（左滑去签到，右滑回议程） -->
+  <view class="page tab-screen" :style="tabSwipeStyle" @touchstart="onTabTouchStart" @touchmove="onTabTouchMove" @touchend="onTabTouchEnd" @touchcancel="onTabTouchCancel">
     <!-- 顶部说明 -->
     <view class="head">
       <view class="head-title">会议资料</view>
@@ -8,7 +8,7 @@
     </view>
 
     <!-- 场次筛选 -->
-    <scroll-view scroll-x class="filter">
+    <scroll-view scroll-x class="filter" @touchstart.stop="tabChildTouch">
       <view class="filter-item" :class="{ active: filterId === '' }" @tap="setFilter('')">全部资料</view>
       <view
         v-for="a in withMaterials"
@@ -57,10 +57,10 @@
 <script>
 import { api, toast, formatSize, getCurrentConfId, clearCurrentConfId } from '../../common/api.js'
 import { MATERIAL_FILTER_KEY } from '../../common/config.js'
+import { createTabSwipe, tabSwipeState, tabSwipeShow, tabSwipeHide } from '../../common/tabSwipe.js'
 
-// v10 底部标签页左右滑屏的相邻页：我的会议 ←→ 议程 ←→ 资料 ←→ 签到
-const SWIPE_PREV = '/pages/agenda/agenda'
-const SWIPE_NEXT = '/pages/checkin/checkin'
+// v13 底部标签页整页跟手滑屏：我的会议 ←→ 议程 ←→ 资料 ←→ 签到
+const tabSwipe = createTabSwipe({ prev: '/pages/agenda/agenda', next: '/pages/checkin/checkin' })
 
 export default {
   data() {
@@ -71,10 +71,12 @@ export default {
       materials: [],
       filterId: '',
       errMsg: '',
-      emptyDesc: ''
+      emptyDesc: '',
+      tabSwipe: tabSwipeState()
     }
   },
   computed: {
+    ...tabSwipe.computed,
     withMaterials() {
       const ids = this.materials.map((m) => m.agendaId)
       return this.agenda.filter((a) => ids.indexOf(a._id) !== -1)
@@ -85,6 +87,7 @@ export default {
     }
   },
   onShow() {
+    tabSwipeShow(this, tabSwipe)
     const preset = ''
     // #ifdef MP-WEIXIN
     const f = wx.getStorageSync(MATERIAL_FILTER_KEY)
@@ -95,7 +98,11 @@ export default {
     // #endif
     this.load()
   },
+  onHide() {
+    tabSwipeHide(this, tabSwipe)
+  },
   onUnload() {
+    tabSwipeHide(this, tabSwipe)
     // 离开时清掉上一次的场次筛选，避免带到别的会议
     // #ifdef MP-WEIXIN
     wx.removeStorageSync(MATERIAL_FILTER_KEY)
@@ -109,35 +116,8 @@ export default {
     })
   },
   methods: {
+    ...tabSwipe.methods,
     formatSize,
-    // v10 底部标签页左右滑屏：左滑去下一个标签，右滑回上一个
-    onTabTouchStart(e) {
-      if (!e || !e.touches || e.touches.length !== 1) {
-        this.tabSwipe = null
-        return
-      }
-      const t = e.touches[0]
-      this.tabSwipe = { x: t.clientX != null ? t.clientX : t.pageX, y: t.clientY != null ? t.clientY : t.pageY, t: Date.now() }
-    },
-    onTabTouchEnd(e) {
-      const s = this.tabSwipe
-      this.tabSwipe = null
-      if (!s || !e || !e.changedTouches || !e.changedTouches.length) return
-      const t = e.changedTouches[0]
-      const dx = (t.clientX != null ? t.clientX : t.pageX) - s.x
-      const dy = (t.clientY != null ? t.clientY : t.pageY) - s.y
-      // 位移不足 / 偏竖向 / 太慢 都不切换
-      if (Date.now() - s.t > 800 || Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.3) return
-      // 左滑去下一个标签（签到），右滑回上一个标签（议程）
-      const url = dx < 0 ? SWIPE_NEXT : SWIPE_PREV
-      if (!url) return
-      // #ifdef MP-WEIXIN
-      wx.switchTab({ url })
-      // #endif
-    },
-    onTabTouchCancel() {
-      this.tabSwipe = null
-    },
     setFilter(id) {
       this.filterId = id
     },
